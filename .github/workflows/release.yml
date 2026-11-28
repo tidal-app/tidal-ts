@@ -1,7 +1,14 @@
 name: Release
 
-# Publishes every package at the version in its package.json when a `v*` tag is
-# pushed. The whole family releases together on ONE version (like pond-ts).
+# Publishes every package at the version in its package.json. The whole family
+# releases together on ONE version (like pond-ts).
+#
+# When: a version bump merged to main releases itself (Peter, 2026-11-28 —
+# pushing a tag by hand was a step nobody but him could take). Every push to
+# main reads the version; if no `vX.Y.Z` tag exists for it yet, this run
+# verifies, publishes, and then creates the tag as the record. A push that
+# bumps nothing finds the tag already there and stops after the first step.
+# Pushing a `v*` tag by hand still works, as before.
 #
 # Credentials: none stored. Publishing uses npm's **trusted publishing** (OIDC):
 # each package on npmjs.com names this repo + this workflow as its trusted
@@ -12,12 +19,21 @@ name: Release
 # be pushed for the record.
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
 permissions:
-  contents: read
+  # write: the run creates the release's tag. A tag pushed with the workflow's
+  # own token starts no further workflow run, so this cannot publish twice.
+  contents: write
   id-token: write
+
+# One release at a time: two merges in quick succession must not both see the
+# tag missing and race to publish.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   publish:
@@ -26,29 +42,51 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: The tag names the version every package carries, and sits on main
+      - name: Which version, and whether it still needs releasing
+        id: plan
         run: |
-          tag="${GITHUB_REF_NAME#v}"
+          version=$(node -p "require('./packages/core/package.json').version")
           for p in packages/*/package.json; do
             v=$(node -p "require('./$p').version")
-            [ "$v" = "$tag" ] || { echo "$p is $v, tag is $tag" >&2; exit 1; }
+            [ "$v" = "$version" ] || { echo "$p is $v, core is $version" >&2; exit 1; }
           done
-          git fetch origin main --quiet
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "tag is not on main" >&2; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            # A tag pushed by hand: it must name that version and sit on main.
+            [ "${GITHUB_REF_NAME#v}" = "$version" ] || { echo "tag is $GITHUB_REF_NAME, packages are $version" >&2; exit 1; }
+            git fetch origin main --quiet
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "tag is not on main" >&2; exit 1; }
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_REF_NAME" != main ]; then
+            echo "releases come from main, not $GITHUB_REF_NAME" >&2; exit 1
+          elif git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "v$version is already tagged — nothing to release"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "v$version is not tagged yet — releasing it"
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          fi
       - uses: pnpm/action-setup@v4
+        if: steps.plan.outputs.release == 'true'
       - uses: actions/setup-node@v4
+        if: steps.plan.outputs.release == 'true'
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run verify
+      - if: steps.plan.outputs.release == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.plan.outputs.release == 'true'
+        run: pnpm run verify
       # The npm CLI is the reference client for trusted publishing; pnpm 11's own
       # OIDC exchange was refused by the registry ("OIDC permission denied for this
       # action") against a trusted-publisher entry that matched to the letter
       # (2026-09-16, v0.1.1's first run). So: pnpm PACKS (it rewrites `workspace:*`
       # to the concrete version, which `npm pack` would not), npm PUBLISHES.
-      - run: npm install --global npm@11
+      - if: steps.plan.outputs.release == 'true'
+        run: npm install --global npm@11
       - name: Publish what the registry does not have yet (dependency order)
+        if: steps.plan.outputs.release == 'true'
         # No `registry-url` on setup-node and an explicitly EMPTY NODE_AUTH_TOKEN:
         # setup-node's registry-url writes an `_authToken=${NODE_AUTH_TOKEN}`
         # line into .npmrc and fills the variable with a placeholder, and that
@@ -68,3 +106,8 @@ jobs:
             tarball=$(pnpm --filter "$name" pack --pack-destination "$out" | tail -1)
             npm publish "$tarball" --access public --provenance
           done
+      - name: Tag the release (after it published, so a failed run leaves no tag)
+        if: steps.plan.outputs.tag != ''
+        run: |
+          git tag "${{ steps.plan.outputs.tag }}" "$GITHUB_SHA"
+          git push origin "${{ steps.plan.outputs.tag }}"
