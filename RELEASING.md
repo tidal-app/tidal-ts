@@ -9,11 +9,11 @@ All packages ship on **one version**, together, like the pond-ts family.
 3. `pnpm verify`, then merge to `main` via PR.
 
 That's all: **the merge releases it.** On every push to `main` the Release
-workflow reads the version; when no `vX.Y.Z` tag exists for it yet, it runs
-verify, publishes each package that the registry does not already have — in
+workflow reads the version; when npm does not have it yet, it runs verify,
+publishes each package that the registry does not already have — in
 dependency order (core, chart, terminal), with provenance, through **npm
-trusted publishing** — and then creates the tag as the record. A push that
-bumps nothing finds the tag there and stops. No token is stored anywhere.
+trusted publishing** — and then tags the commit `vX.Y.Z` as the record. A
+push that bumps nothing finds the version on npm and stops. No token is stored anywhere.
 (pnpm packs — it rewrites `workspace:*` — and the npm CLI publishes: it is the
 reference client for trusted publishing, and pnpm 11's own OIDC exchange was
 refused by the registry on the first attempt.)

@@ -5,9 +5,9 @@ name: Release
 #
 # When: a version bump merged to main releases itself (Peter, 2026-11-28 —
 # pushing a tag by hand was a step nobody but him could take). Every push to
-# main reads the version; if no `vX.Y.Z` tag exists for it yet, this run
-# verifies, publishes, and then creates the tag as the record. A push that
-# bumps nothing finds the tag already there and stops after the first step.
+# main reads the version; if npm does not have it yet, this run verifies and
+# publishes, and then the `tag` job tags the commit `vX.Y.Z` as the record. A
+# push that bumps nothing finds the version on npm and stops after one step.
 # Pushing a `v*` tag by hand still works, as before.
 #
 # Credentials: none stored. Publishing uses npm's **trusted publishing** (OIDC):
@@ -23,14 +23,16 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+# Read-only here: the publish job runs third-party code (install, verify), so
+# it gets no write access to the repo. Only the small `tag` job below can
+# write, and it runs nothing but one API call.
 permissions:
-  # write: the run creates the release's tag. A tag pushed with the workflow's
-  # own token starts no further workflow run, so this cannot publish twice.
-  contents: write
-  id-token: write
+  contents: read
 
-# One release at a time: two merges in quick succession must not both see the
-# tag missing and race to publish.
+# One release at a time: two merges in quick succession must not race to
+# publish. GitHub keeps only the newest waiting run in a group, so a run can be
+# dropped; that is safe because each run decides from the REGISTRY (below),
+# not from whether the tag exists, so whichever run goes next still publishes.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -38,10 +40,17 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # No token left in .git/config for install or verify to find.
+          persist-credentials: false
       - name: Which version, and whether it still needs releasing
         id: plan
         run: |
@@ -59,13 +68,26 @@ jobs:
             echo "tag=" >> "$GITHUB_OUTPUT"
           elif [ "$GITHUB_REF_NAME" != main ]; then
             echo "releases come from main, not $GITHUB_REF_NAME" >&2; exit 1
-          elif git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
-            echo "v$version is already tagged — nothing to release"
-            echo "release=false" >> "$GITHUB_OUTPUT"
           else
-            echo "v$version is not tagged yet — releasing it"
-            echo "release=true" >> "$GITHUB_OUTPUT"
-            echo "tag=v$version" >> "$GITHUB_OUTPUT"
+            # Decided by the REGISTRY: a version is released when every package
+            # is on npm at it. The tag is only the record, so a tag that exists
+            # without a publish (a run dropped from the queue, a failed publish)
+            # does not stop this run from finishing the job.
+            unpublished=""
+            for pkg in core chart terminal; do
+              name=$(node -p "require('./packages/$pkg/package.json').name")
+              npm view "$name@$version" version >/dev/null 2>&1 || unpublished="$unpublished $name"
+            done
+            tagged=false
+            git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null && tagged=true
+            if [ -n "$unpublished" ]; then
+              echo "v$version is not on npm yet for:$unpublished — releasing it"
+              echo "release=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "v$version is on npm"
+              echo "release=false" >> "$GITHUB_OUTPUT"
+            fi
+            if [ "$tagged" = true ]; then echo "tag=" >> "$GITHUB_OUTPUT"; else echo "tag=v$version" >> "$GITHUB_OUTPUT"; fi
           fi
       - uses: pnpm/action-setup@v4
         if: steps.plan.outputs.release == 'true'
@@ -106,8 +128,27 @@ jobs:
             tarball=$(pnpm --filter "$name" pack --pack-destination "$out" | tail -1)
             npm publish "$tarball" --access public --provenance
           done
-      - name: Tag the release (after it published, so a failed run leaves no tag)
-        if: steps.plan.outputs.tag != ''
+
+  # The record: tag the commit once its version is on npm. A job of its own so
+  # that write access never reaches the job that runs third-party code. It
+  # runs only when the publish job succeeded (`needs`), so a failed release
+  # leaves no tag. A tag made with the workflow's token starts no further run.
+  tag:
+    needs: publish
+    if: needs.publish.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Tag ${{ needs.publish.outputs.tag }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.publish.outputs.tag }}
         run: |
-          git tag "${{ steps.plan.outputs.tag }}" "$GITHUB_SHA"
-          git push origin "${{ steps.plan.outputs.tag }}"
+          if gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" >/dev/null; then
+            echo "tagged $TAG at $GITHUB_SHA"
+            exit 0
+          fi
+          # Someone may have pushed it by hand meanwhile: fine if it is this commit.
+          at=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)
+          [ "$at" = "$GITHUB_SHA" ] && echo "$TAG already names $GITHUB_SHA" || { echo "$TAG exists at $at, not $GITHUB_SHA" >&2; exit 1; }
