@@ -7,19 +7,25 @@ All packages ship on **one version**, together, like the pond-ts family.
 1. Bump the `version` in every `packages/*/package.json` to the same value.
 2. Add the entry to `CHANGELOG.md`.
 3. `pnpm verify`, then merge to `main` via PR.
-4. Tag and push the tag:
 
-   ```bash
-   git tag vX.Y.Z && git push origin vX.Y.Z
-   ```
+That's all: **the merge releases it.** On every push to `main` the Release
+workflow reads the version; when npm does not have it yet, it runs verify,
+publishes each package that the registry does not already have — in
+dependency order (core, chart, terminal), with provenance, through **npm
+trusted publishing** — and then tags the commit `vX.Y.Z` as the record. A
+push that bumps nothing finds the version on npm and stops. No token is stored anywhere.
+(pnpm packs — it rewrites `workspace:*` — and the npm CLI publishes: it is the
+reference client for trusted publishing, and pnpm 11's own OIDC exchange was
+refused by the registry on the first attempt.)
 
-   The Release workflow checks that the tag matches every package version and
-   sits on `main`, runs verify, and publishes each package that the registry
-   does not already have — in dependency order (core, chart, terminal), with
-   provenance, through **npm trusted publishing**. No token is stored anywhere.
-   (pnpm packs — it rewrites `workspace:*` — and the npm CLI publishes: it is
-   the reference client for trusted publishing, and pnpm 11's own OIDC exchange
-   was refused by the registry on the first attempt.)
+Why on merge (Peter, 2026-11-28): a tag pushed by hand was a step only a
+person at a terminal could take — agent sessions cannot push tags — so every
+release waited on one. The tag is still made, by the workflow, after the
+publish succeeds, so a failed run leaves no tag and simply runs again on the
+next push or by hand (`workflow_dispatch` on main).
+
+Pushing a `v*` tag yourself still works: the workflow checks that it names
+every package's version and sits on `main`, then publishes as above.
 
 ## A NEW package's first version is published by hand
 
@@ -50,9 +56,10 @@ client and a placeholder `NODE_AUTH_TOKEN` were suspected first.) Optionally set
 publishing access to "require trusted publishing" so a leaked token could never
 publish.
 
-Finally tag the commit and push the tag. The workflow sees each version is
-already on the registry and skips it — the tag is the record, and the workflow
-run proves the link works before the next release depends on it.
+Then merge the version bump as usual. The workflow sees each version is
+already on the registry and skips it, then tags the commit — the tag is the
+record, and the run proves the link works before the next release depends on
+it.
 
 ## Checking a release
 
