@@ -3876,6 +3876,74 @@ describe('a hand-wired compare (series.setCompareWith)', () => {
     expect('compareWith' in find(ctx, 'iv21')).toBe(false);
   });
 
+  it('wires ONE line of a config that draws several, by its output name', () => {
+    const { actor, ctx, idOf } = start();
+    const px = idOf('close');
+    actor.send({ type: 'series.addStudy', targetId: idOf('iv21'), op: 'bollinger', period: 20 });
+    const band = { op: 'bollinger' as const, inputs: ['iv21'], params: { period: 20, stdDev: 2 } };
+    const bb = idOf(deriveId(band));
+    // Several lines and no output named: refused.
+    actor.send({ type: 'series.setCompareWith', id: px, with: { id: bb, side: 'primary' } });
+    expect('compareWith' in find(ctx, 'close')).toBe(false);
+    // A name it does not draw: refused.
+    actor.send({
+      type: 'series.setCompareWith',
+      id: px,
+      with: { id: bb, side: 'primary', output: 'Nonesuch' },
+    });
+    expect('compareWith' in find(ctx, 'close')).toBe(false);
+    actor.send({
+      type: 'series.setCompareWith',
+      id: px,
+      with: { id: bb, side: 'primary', output: 'Upper' },
+    });
+    expect(find(ctx, 'close').compareWith).toEqual({ id: bb, side: 'primary', output: 'Upper' });
+    // A preset tells the lines apart.
+    const upper = canonRows(ctx().rows);
+    actor.send({
+      type: 'series.setCompareWith',
+      id: px,
+      with: { id: bb, side: 'primary', output: 'Lower' },
+    });
+    expect(canonRows(ctx().rows)).not.toBe(upper);
+  });
+
+  it('a column of a data node drawing several, and drops it when that column goes', () => {
+    const { actor, ctx, idOf } = start();
+    const px = idOf('close');
+    const iv = idOf('iv21');
+    actor.send({ type: 'series.setDataColumns', id: px, columns: ['open', 'close'] });
+    actor.send({
+      type: 'series.setCompareWith',
+      id: iv,
+      with: { id: px, side: 'primary', output: 'open' },
+    });
+    expect(find(ctx, 'iv21').compareWith).toEqual({ id: px, side: 'primary', output: 'open' });
+    // Back to one line, `close`: there is no `open` line to read any more…
+    actor.send({ type: 'series.setDataColumns', id: px, columns: ['close'] });
+    expect('compareWith' in find(ctx, 'iv21')).toBe(false);
+  });
+
+  it('a wiring on a column survives the data node going back to that one column', () => {
+    const { actor, ctx, idOf } = start();
+    const px = idOf('close');
+    const iv = idOf('iv21');
+    actor.send({ type: 'series.setDataColumns', id: px, columns: ['open', 'close'] });
+    const onClose = { id: px, side: 'primary' as const, output: 'close' };
+    actor.send({ type: 'series.setCompareWith', id: iv, with: onClose });
+    actor.send({ type: 'series.setDataColumns', id: px, columns: ['close'] });
+    expect(find(ctx, 'iv21').compareWith).toEqual(onClose);
+  });
+
+  it('refuses a line named on a config with one line, and an empty name', () => {
+    const { actor, ctx, idOf } = start();
+    const iv = idOf('iv21');
+    const hv = { id: idOf('close'), side: 'primary' as const };
+    actor.send({ type: 'series.setCompareWith', id: iv, with: { ...hv, output: 'Upper' } });
+    actor.send({ type: 'series.setCompareWith', id: iv, with: { ...hv, output: '' } });
+    expect('compareWith' in find(ctx, 'iv21')).toBe(false);
+  });
+
   // PR #48 review: the other side can stop being one line after it is wired.
   it('goes back to automatic when its other side joins a pair as a leg', () => {
     const { actor, ctx, idOf, leg } = start();

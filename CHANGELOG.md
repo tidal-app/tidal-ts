@@ -2,6 +2,28 @@
 
 All packages release together on one version.
 
+## 0.25.0 — 2026-11-29
+
+A compare can be wired to ONE line of a config that draws several.
+
+- **`CompareWith.output`** (chart): which line, by the name `configOutputs`
+  gives it, when the other config draws several: a Bollinger's `Upper`, one
+  column of a data node drawing open and close, one output of a fanned study.
+  Absent for a config with one line, so every existing wiring reads as before.
+- **`compareWithInput(other, output?)`** (chart): what a compare reads from the
+  other side, as an input a spec can name: its spec or column for one line;
+  the column, the fanned spec or the picked output for one of several. Only a
+  line the config draws: not a Bollinger's hidden middle, nor a third column of
+  a two-line band. `null` otherwise, or when `output` is missing for a config
+  that draws several.
+- **`compareWithAllowed(target, other, output?)`** (terminal) takes the line,
+  and `series.setCompareWith` stores it (an empty name is refused). A wiring
+  whose line stops being drawn goes back to automatic, like one whose config
+  goes away; a data node going back to the one column a wiring names keeps it.
+  A wiring with no line named still drops when its config starts drawing
+  several, since it no longer says which. Preset identity includes the line
+  when one is named.
+
 ## 0.24.0 — 2026-11-29
 
 A compare's other side can be wired by hand.

@@ -227,7 +227,7 @@ import {
   usesCompare,
   withFanOutput,
 } from '@tidal-ts/core';
-import type { DeriveSpec, PairOp, SeriesWindow } from '@tidal-ts/core';
+import type { DeriveInput, DeriveSpec, PairOp, SeriesWindow } from '@tidal-ts/core';
 export type { DeriveSpec, SeriesWindow };
 
 // Candle-only sub-options, straight off `<Candlestick>`: the mark shape and what
@@ -440,8 +440,9 @@ export interface SeriesConfig {
    * function, it sleeps until there is a comparison again. The host does the
    * wiring at render time and treats an `id` that no longer exists as
    * automatic. The terminal machine drops a wiring as soon as the other side
-   * is removed or stops being one line to read (joins a pair, draws several
-   * columns, takes a fan).
+   * is removed or the line it reads stops being drawn: it joins a pair, or a
+   * wiring with no {@link CompareWith.output} finds it drawing several lines,
+   * or the named line is no longer one of its lines.
    *
    * The other side is read as its own PLAIN output, never its compare — so
    * two metrics wired to each other, or a metric wired to its own study, form
@@ -456,6 +457,40 @@ export interface CompareWith {
   id: string;
   /** Read on the primary symbol, or on the comparison. */
   side: 'primary' | 'comparison';
+  /**
+   * Which of its lines, when the other config draws several — a Bollinger's
+   * `Upper`, one column of a data node drawing open and close, one output of
+   * a fanned study — by the name {@link configOutputs} gives it. Absent for a
+   * config with one line.
+   */
+  output?: string;
+}
+
+/**
+ * What a compare reads as its other side from `other` — the input a spec
+ * names it by ({@link CompareWith}): its spec or its raw column for one line;
+ * for one line of several, the column, the fanned spec or the PICKED output
+ * that is that line. Only a line the config DRAWS ({@link configColumns}):
+ * not a Bollinger's hidden middle, nor a third column of a two-line band.
+ *
+ * `null` when `output` names none of its drawn lines, or is missing for a
+ * config that draws several. A data node back to ONE column still answers to
+ * that column's name, so a wiring on `close` survives the node dropping
+ * `open`.
+ */
+export function compareWithInput(
+  other: Pick<SeriesConfig, 'column' | 'derive' | 'fan' | 'style' | 'bandMiddle'>,
+  output?: string,
+): DeriveInput | null {
+  const drawn = new Set(configColumns(other));
+  const lines = configOutputs(other).filter((o) => drawn.has(o.column));
+  const several = lines.length > 1 || other.style === 'band' || other.style === 'lines';
+  if (output === undefined) return several ? null : (other.derive ?? other.column);
+  if (!several) return !other.derive && output === other.column ? other.column : null;
+  if (!lines.some((o) => o.name === output)) return null;
+  if (other.fan && other.fan.length > 0)
+    return other.derive ? withFanOutput(other.derive, output) : output;
+  return other.derive ? { from: other.derive, output } : null;
 }
 
 /** The textures in display order. */
