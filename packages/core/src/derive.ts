@@ -71,7 +71,7 @@ export type DeriveOp = TidalOp | (string & {});
  * an identity — the column keeps its name when the compare ticker changes,
  * so a spread's id (and the user's overrides on it) survive the swap. The
  * fold joins the comparison with pond's join node, whose own name for these
- * columns is `c:iv21`; {@link applyDerivedReport} turns them back into this
+ * columns is `cmp_:iv21`; {@link applyDerivedReport} turns them back into this
  * prefix, so the rest of Tidal never sees pond's form.
  */
 export const COMPARE_PREFIX = 'cmp_';
@@ -94,12 +94,94 @@ export const pinnedPrefix = (symbol: string): string => `${COMPARE_PREFIX}@${sym
  * whose reading it is. A column with neither prefix comes back as it is.
  */
 export function stripOtherSymbol(column: string): string {
-  if (!column.startsWith(COMPARE_PREFIX)) return column;
-  const rest = column.slice(COMPARE_PREFIX.length);
-  if (!rest.startsWith('@')) return rest;
-  // A pinnable symbol never holds `_`, so the first one ends the prefix.
-  const end = rest.indexOf('_');
-  return end > 1 ? rest.slice(end + 1) : rest;
+  let rest = column;
+  if (rest.startsWith(COMPARE_PREFIX)) {
+    rest = rest.slice(COMPARE_PREFIX.length);
+    if (rest.startsWith('@')) {
+      // A pinnable symbol never holds `_`, so the first one ends the prefix.
+      const end = rest.indexOf('_');
+      if (end > 1) rest = rest.slice(end + 1);
+    }
+  }
+  // Then another source's prefix, which comes after the symbol's.
+  return stripSource(rest);
+}
+
+/** The start of every other-source prefix: `~vol_`. A source key never starts
+ *  a raw column with it, and `~` is not a character a symbol may hold. */
+const SOURCE_START = '~';
+
+/**
+ * The column prefix for **another data source** of the same symbol — a compare
+ * on the price source reading a line of the vol source: `~vol_iv21` is the vol
+ * source's `iv21`, joined onto the price source's rows (compare node plan,
+ * step 6b). It goes AFTER a symbol's prefix, so the comparison's vol is
+ * `cmp_~vol_iv21` and a locked symbol's `cmp_@SPY_~vol_iv21`. A raw column of
+ * the other source, never a study's: a study on the other side runs on the
+ * metric's own rows, as every compare does.
+ */
+export const sourcePrefix = (source: string): string => `${SOURCE_START}${source}_`;
+
+/** Whether `source` can name another source's columns: letters and digits
+ *  only — never `_`, which ends the prefix. */
+export const isSourceKey = (source: string): boolean => /^[A-Za-z0-9]{1,32}$/.test(source);
+
+/** A column with an other-source prefix (`~vol_`) taken off, if it has one. */
+function stripSource(column: string): string {
+  if (!column.startsWith(SOURCE_START)) return column;
+  const end = column.indexOf('_');
+  return end > 1 ? column.slice(end + 1) : column;
+}
+
+/**
+ * The other-reading prefix a column starts with — the longest one: `cmp_` for
+ * `cmp_iv21`, `cmp_@SPY_~vol_` for `cmp_@SPY_~vol_iv21`, `~vol_` for
+ * `~vol_iv21` — or `null` for a column of this source on this symbol. The fold
+ * joins one series per distinct prefix its configs read.
+ */
+export function otherPrefixOf(column: string): string | null {
+  let at = 0;
+  if (column.startsWith(COMPARE_PREFIX)) {
+    at = COMPARE_PREFIX.length;
+    if (column[at] === '@') {
+      const end = column.indexOf('_', at);
+      if (end > at + 1 && isPinnableSymbol(column.slice(at + 1, end))) at = end + 1;
+      else return null;
+    }
+  }
+  if (column.startsWith(SOURCE_START, at)) {
+    const end = column.indexOf('_', at);
+    if (end > at + 1 && isSourceKey(column.slice(at + 1, end))) at = end + 1;
+    else return at > 0 ? column.slice(0, at) : null;
+  }
+  return at > 0 ? column.slice(0, at) : null;
+}
+
+/**
+ * An other-reading prefix read apart: the symbol part (`''` for this symbol,
+ * {@link COMPARE_PREFIX}, or a {@link pinnedPrefix}) and the source it names
+ * (`undefined` for the source being folded). `null` for a string that is not
+ * a whole prefix of that shape. The fold's join reads it.
+ */
+export function parseOtherPrefix(
+  prefix: string,
+): { symbol: string; source: string | undefined } | null {
+  let rest = prefix;
+  let symbol = '';
+  if (rest.startsWith(COMPARE_PREFIX)) {
+    rest = rest.slice(COMPARE_PREFIX.length);
+    symbol = COMPARE_PREFIX;
+    if (rest.startsWith('@')) {
+      const end = rest.indexOf('_');
+      if (end < 0 || !isPinnableSymbol(rest.slice(1, end))) return null;
+      symbol = `${COMPARE_PREFIX}${rest.slice(0, end + 1)}`;
+      rest = rest.slice(end + 1);
+    }
+  }
+  if (rest === '') return symbol ? { symbol, source: undefined } : null;
+  if (!rest.startsWith(SOURCE_START) || !rest.endsWith('_')) return null;
+  const source = rest.slice(SOURCE_START.length, -1);
+  return isSourceKey(source) ? { symbol, source } : null;
 }
 
 /** Whether `symbol` can name a locked symbol's columns: letters, digits and
@@ -860,8 +942,10 @@ export interface DeriveNodeTiming {
  * other series at or before it, so two symbols that print at different minutes
  * still pair (an exact-time join left those cells empty). Each is keyed by the
  * column prefix its columns carry here — {@link COMPARE_PREFIX} for the bar's
- * comparison, {@link pinnedPrefix} for a locked symbol — and comes out under
- * it: `cmp_close`, `cmp_@SPY_close`. A key that is neither is ignored.
+ * comparison, {@link pinnedPrefix} for a locked symbol, {@link sourcePrefix}
+ * for another data source, after a symbol's prefix for that source on another
+ * symbol — and comes out under it: `cmp_close`, `cmp_@SPY_close`, `~vol_iv21`,
+ * `cmp_~vol_iv21`. A key of any other shape is ignored.
  *
  * Deliberately a **cold bind per fold** for now — same cost shape as the local
  * fold it replaced, kept simple while semantics settle. The warm long-lived
@@ -936,25 +1020,18 @@ export function applyDerivedReport(
   return { series: result.series ?? series, skipped: [...skipped.values()], nodes };
 }
 
-/** Whether `prefix` names another symbol's columns: the comparison's, or a
- *  locked symbol's with a symbol {@link isPinnableSymbol} accepts. */
-const isOtherPrefix = (prefix: string): boolean =>
-  prefix === COMPARE_PREFIX ||
-  (prefix.startsWith(PINNED_START) &&
-    prefix.endsWith('_') &&
-    isPinnableSymbol(prefix.slice(PINNED_START.length, -1)));
-
-/** The start every locked symbol's prefix shares (`cmp_@`). */
-const PINNED_START = `${COMPARE_PREFIX}@`;
+/** Whether `prefix` names another reading's columns: the comparison's, a
+ *  locked symbol's, another source's, or another source's on either symbol
+ *  ({@link parseOtherPrefix}). */
+const isOtherPrefix = (prefix: string): boolean => parseOtherPrefix(prefix) !== null;
 
 /** The join's key for this symbol's own series. Pond names a joined column
  *  `<key>:<column>`, this one included (CHARTS_FRICTION F-charts-45). */
 const BASE_KEY = 'p';
 
-/** The join's key for another symbol's prefix: `c` for the comparison,
- *  `@SPY` for a locked symbol. Neither can be {@link BASE_KEY} or hold `:`. */
-const keyOfPrefix = (prefix: string): string =>
-  prefix === COMPARE_PREFIX ? 'c' : prefix.slice(COMPARE_PREFIX.length, -1);
+/** The join's key for another reading's prefix: the prefix itself, which
+ *  never holds `:` and is never {@link BASE_KEY} (every one ends in `_`). */
+const keyOfPrefix = (prefix: string): string => prefix;
 
 /** Rewrite every raw column leaf of a spec, at any depth. A shape that is not
  *  a spec (untyped persisted state) passes through untouched, for the engine
@@ -993,10 +1070,10 @@ function safeId(spec: DeriveSpec): string {
  * symbols' series behind one as-of join node, `series` the base.
  *
  * Pond qualifies every joined column with its source's key, the base's too
- * (`p:close`, `c:close`), and a spec id names the columns it reads, so the
+ * (`p:close`, `cmp_:close`), and a spec id names the columns it reads, so the
  * fold works in pond's names and hands back Tidal's: going in, every raw
- * leaf is rewritten (`close` → `p:close`, `cmp_close` → `c:close`,
- * `cmp_@SPY_close` → `@SPY:close`); coming out, the columns, the node report
+ * leaf is rewritten (`close` → `p:close`, `cmp_close` → `cmp_:close`,
+ * `cmp_@SPY_close` → `cmp_@SPY_:close`); coming out, the columns, the node report
  * and the skips are named back, so a caller sees exactly the columns and ids
  * a single-series fold would give. This is the one place the two naming
  * schemes meet; it shrinks to the other symbols alone if pond leaves the

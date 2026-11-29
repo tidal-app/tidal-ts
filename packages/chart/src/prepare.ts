@@ -2,10 +2,11 @@ import {
   applyDerivedReport,
   COMPARE_PREFIX,
   holdAcrossGrid,
-  isPinnableSymbol,
+  lastInEachGrain,
+  otherPrefixOf,
+  parseOtherPrefix,
   pinnedPrefix,
   readsColumn,
-  readsPrefix,
 } from '@tidal-ts/core';
 import type { DeriveNodeTiming, DeriveSkip, DeriveSpec } from '@tidal-ts/core';
 import { configColumns, configSpecs, type SeriesConfig } from './series.js';
@@ -50,6 +51,8 @@ export interface SourceInput {
    * never joined.
    */
   pinned?: Readonly<Record<string, ChartSeries>>;
+  // Another SOURCE's columns (`~vol_iv21`, `cmp_~vol_iv21`) need nothing
+  // here: the fold reads them from that source's own entry in the inputs.
   /** Set when `series` (and `compare`) are coarser than the axis: a daily
    *  curve on an intraday chart. Pass them at their own grain. */
   hold?: SourceHold;
@@ -134,12 +137,17 @@ const specsBySource = (configs: readonly SeriesConfig[]): Record<string, DeriveS
   return m;
 };
 
-/** Per source, the RAW compare columns its configs read, sorted: what decides
- *  which joins a spec-less config needs (the comparison's, a locked symbol's). */
+/** Per source, the RAW columns its configs read on another reading (another
+ *  symbol, another source; `otherPrefixOf`), sorted: what decides which joins
+ *  a spec-less config needs. A split pair's leg carries no spec at all but
+ *  needs the compare join exactly as a compare-bound spec does. (Asking only
+ *  the specs left such a leg reading a column nothing ever joined on: it drew
+ *  nothing and, having no `derive`, was filtered out of the panel too — an
+ *  invisible, unremovable leg.) */
 const rawCompareColumns = (configs: readonly SeriesConfig[]): Record<string, string[]> => {
   const m: Record<string, Set<string>> = {};
   for (const c of configs)
-    if (c.source && !c.derive && c.column.startsWith(COMPARE_PREFIX))
+    if (c.source && !c.derive && otherPrefixOf(c.column) !== null)
       (m[c.source] ??= new Set()).add(c.column);
   return Object.fromEntries(
     Object.keys(m)
@@ -148,29 +156,62 @@ const rawCompareColumns = (configs: readonly SeriesConfig[]): Record<string, str
   );
 };
 
-/** Sources with a config reading a RAW compare column — a split pair's leg,
- *  which carries no spec at all but needs the compare join exactly as a
- *  compare-bound spec does. (Asking only the specs left such a leg reading a
- *  column nothing ever joined on: it drew nothing and, having no `derive`, was
- *  filtered out of the panel too — an invisible, unremovable leg.) */
-const rawCompareSources = (configs: readonly SeriesConfig[]): string[] =>
-  Object.entries(rawCompareColumns(configs))
-    .filter(([, cols]) => cols.some(readsComparison))
-    .map(([source]) => source);
+/** The other readings a source's configs read, by the prefix their columns
+ *  carry: one join each. */
+function prefixesRead(raw: readonly string[], specs: readonly DeriveSpec[]): string[] {
+  const asked = new Set<string>();
+  const note = (column: string) => {
+    const prefix = otherPrefixOf(column);
+    if (prefix) asked.add(prefix);
+    return false;
+  };
+  for (const column of raw) note(column);
+  // `readsColumn` visits every leaf while the test answers false.
+  for (const spec of specs) readsColumn(spec, note);
+  return [...asked].sort();
+}
+
+/**
+ * The series an other-reading prefix names, for source `key`'s fold: a symbol's
+ * series (`cmp_`, `cmp_@SPY_`) of this source or of another one (`~vol_`,
+ * `cmp_~vol_`), or `undefined` when the host did not hand it over.
+ *
+ * Another source joins as of this source's rows, which is right when it is as
+ * fine or coarser: daily vol read on one-minute price rows gives each minute
+ * its day. Read the other way, a held (coarse) source joining a finer one
+ * would pair each day with the last minute BEFORE its key, the previous day's,
+ * so the finer one is first read at the coarse keys (`lastInEachGrain`): each
+ * day gets its own last minute.
+ */
+function otherSeries(
+  inputs: SourceInputs,
+  key: string,
+  base: ChartSeries,
+  prefix: string,
+): ChartSeries | undefined {
+  const parsed = parseOtherPrefix(prefix);
+  if (!parsed) return undefined;
+  const input = inputs[key]!;
+  const from = parsed.source === undefined ? input : inputs[parsed.source];
+  if (!from) return undefined;
+  const { symbol } = parsed;
+  const series =
+    symbol === ''
+      ? from.series
+      : symbol === COMPARE_PREFIX
+        ? (from.compare ?? undefined)
+        : from.pinned?.[symbol.slice(PINNED_ANY.length, -1)];
+  if (!series) return undefined;
+  if (parsed.source !== undefined && input.hold && !from.hold) {
+    const keys = (base.keyColumn() as unknown as { begin: Float64Array }).begin;
+    return lastInEachGrain(series, keys.subarray(0, base.length), input.hold.grainMs);
+  }
+  return series;
+}
 
 /** The prefix every locked symbol's columns share (`cmp_@`), which the
  *  comparison's own columns never start with. */
 const PINNED_ANY = pinnedPrefix('').slice(0, -1);
-
-/** Whether a column is the bar's COMPARISON's — under the compare prefix but
- *  not a locked symbol's, which has a join of its own. */
-const readsComparison = (column: string): boolean =>
-  column.startsWith(COMPARE_PREFIX) && !column.startsWith(PINNED_ANY);
-
-/** Whether a spec reads the comparison anywhere — `usesCompare` minus the
- *  locked symbols' columns, so a compare locked to `SPY` does not pull the
- *  bar's comparison onto the series too. */
-const specReadsComparison = (spec: DeriveSpec): boolean => readsColumn(spec, readsComparison);
 
 /**
  * A stable string of everything {@link foldSources} depends on in the configs —
@@ -237,7 +278,6 @@ export function foldSourcesReport(
   configs: readonly SeriesConfig[],
 ): { sources: Record<string, ChartSeries>; reports: Record<string, SourceFoldReport> } {
   const specs = specsBySource(configs);
-  const rawCompare = new Set(rawCompareSources(configs));
   const rawColumns = rawCompareColumns(configs);
   const sources: Record<string, ChartSeries> = {};
   const reports: Record<string, SourceFoldReport> = {};
@@ -248,25 +288,20 @@ export function foldSourcesReport(
     // first, or the join pairs it with nothing and a study counts it as a bar
     // (the hold alone would only pick the later row after both had happened).
     const series = input.hold ? lastPerKey(input.series) : input.series;
-    // The other symbols' series this source's configs read, keyed by the
-    // prefix their columns carry, for the engine's as-of join (core's
-    // `applyDerivedReport`). Each only when asked: the comparison when a
-    // compare-bound spec or a raw compare leg reads it (otherwise the fold's
-    // own skip leaves the spread as a gap — compare off ⇒ not drawn), a locked
-    // symbol when a config reads its prefix, so a symbol the host still holds
-    // but nothing reads any more costs no join. The as-of join takes the latest
-    // row at or before each of this source's rows, so a restated row on the
-    // other side resolves to its last version with no `lastPerKey` of its own.
+    // The other readings this source's configs read (another symbol, another
+    // source, or both), keyed by the prefix their columns carry, for the
+    // engine's as-of join (core's `applyDerivedReport`). Each only when asked:
+    // the comparison when a compare-bound spec or a raw compare leg reads it
+    // (otherwise the fold's own skip leaves the spread as a gap — compare off
+    // ⇒ not drawn), a locked symbol or another source when a config reads its
+    // prefix, so a series the host still holds but nothing reads any more
+    // costs no join. The as-of join takes the latest row at or before each of
+    // this source's rows, so a restated row on the other side resolves to its
+    // last version with no `lastPerKey` of its own.
     const others: Record<string, ChartSeries> = {};
-    if (input.compare && (rawCompare.has(key) || mine.some(specReadsComparison)))
-      others[COMPARE_PREFIX] = input.compare;
-    for (const symbol of Object.keys(input.pinned ?? {}).sort()) {
-      if (!isPinnableSymbol(symbol)) continue;
-      const prefix = pinnedPrefix(symbol);
-      const asked =
-        (rawColumns[key] ?? []).some((col) => col.startsWith(prefix)) ||
-        mine.some((spec) => readsPrefix(spec, prefix));
-      if (asked) others[prefix] = input.pinned![symbol]!;
+    for (const prefix of prefixesRead(rawColumns[key] ?? [], mine)) {
+      const other = otherSeries(inputs, key, series, prefix);
+      if (other) others[prefix] = other;
     }
     const folded = applyDerivedReport(series, mine, undefined, others);
     const out = input.hold

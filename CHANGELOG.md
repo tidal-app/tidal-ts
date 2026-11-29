@@ -2,6 +2,27 @@
 
 All packages release together on one version.
 
+## 0.28.0 — 2026-11-29
+
+A compare's other side can come from **another data source**: ATM vol against
+realized vol computed on price (compare node plan, step 6b).
+
+- **`sourcePrefix(source)`**, **`isSourceKey`** (core): another source's
+  columns are `~vol_iv21`. The prefix goes after a symbol's, so the
+  comparison's vol is `cmp_~vol_iv21` and a locked symbol's
+  `cmp_@SPY_~vol_iv21`. `stripOtherSymbol` now takes off a source prefix too.
+  `otherPrefixOf(column)` and `parseOtherPrefix(prefix)` read these names.
+- **The fold joins another source when a config reads it** (chart). It reads
+  that source's series from its own entry in the inputs, as of each row of the
+  source being folded, so daily vol gives each one-minute price row its day.
+  The other way round, a held (coarse) source reading a finer one, the finer
+  one is first read at the coarse keys (**`lastInEachGrain`**, core): each
+  day takes its own last minute, not the previous day's. A study on the other
+  side runs on the metric's rows, like every part of a compare.
+- `applyDerivedReport`'s `others` takes any of these prefixes. The engine's
+  key for each is now the prefix itself, which only shows in a skip's
+  `reason` text.
+
 ## 0.27.0 — 2026-11-29
 
 The fold joins other symbols' series with `@pond-ts/process`'s join node, as
