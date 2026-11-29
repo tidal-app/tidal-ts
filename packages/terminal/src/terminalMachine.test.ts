@@ -3795,6 +3795,88 @@ describe("a study's colour follows its parent's", () => {
   });
 });
 
+describe('a hand-wired compare (series.setCompareWith)', () => {
+  it('wires the other side, a preset tells it apart, and null makes it automatic', () => {
+    const { actor, ctx, idOf } = start();
+    const iv = idOf('iv21');
+    const px = idOf('close');
+    const before = canonRows(ctx().rows);
+    actor.send({ type: 'series.setCompareWith', id: iv, with: { id: px, side: 'primary' } });
+    expect(find(ctx, 'iv21').compareWith).toEqual({ id: px, side: 'primary' });
+    const wired = canonRows(ctx().rows);
+    expect(wired).not.toBe(before);
+    // The side is part of it too.
+    actor.send({ type: 'series.setCompareWith', id: iv, with: { id: px, side: 'comparison' } });
+    expect(canonRows(ctx().rows)).not.toBe(wired);
+    actor.send({ type: 'series.setCompareWith', id: iv, with: null });
+    expect('compareWith' in find(ctx, 'iv21')).toBe(false);
+    expect(canonRows(ctx().rows)).toBe(before);
+  });
+
+  it('hashes by what the other side draws, not by its minted id', () => {
+    const { actor, ctx, idOf } = start();
+    actor.send({
+      type: 'series.setCompareWith',
+      id: idOf('iv21'),
+      with: { id: idOf('close'), side: 'primary' },
+    });
+    const rows = ctx().rows;
+    const renamed = rows.map((r) => ({
+      ...r,
+      configs: r.configs.map((c) =>
+        c.id === idOf('close')
+          ? { ...c, id: 'minted-later' }
+          : c.compareWith
+            ? { ...c, compareWith: { ...c.compareWith, id: 'minted-later' } }
+            : c,
+      ),
+    }));
+    expect(canonRows(renamed)).toBe(canonRows(rows));
+  });
+
+  it('refuses itself, a missing config, a study as the metric, and an unknown side', () => {
+    const { actor, ctx, idOf } = start();
+    const iv = idOf('iv21');
+    actor.send({ type: 'series.setCompareWith', id: iv, with: { id: iv, side: 'comparison' } });
+    actor.send({ type: 'series.setCompareWith', id: iv, with: { id: 'nope', side: 'primary' } });
+    actor.send({
+      type: 'series.setCompareWith',
+      id: iv,
+      with: { id: idOf('close'), side: 'elsewhere' as never },
+    });
+    expect('compareWith' in find(ctx, 'iv21')).toBe(false);
+    actor.send({ type: 'series.addStudy', targetId: iv, op: 'sma', period: 20 });
+    const sma = idOf(deriveId(SMA20));
+    actor.send({ type: 'series.setCompareWith', id: sma, with: { id: iv, side: 'primary' } });
+    expect('compareWith' in find(ctx, deriveId(SMA20))).toBe(false);
+    // …but a study is a fine OTHER side: price against its own SMA.
+    actor.send({ type: 'series.setCompareWith', id: iv, with: { id: sma, side: 'primary' } });
+    expect(find(ctx, 'iv21').compareWith).toEqual({ id: sma, side: 'primary' });
+  });
+
+  it('is not set by a patch', () => {
+    const { actor, ctx, idOf } = start();
+    actor.send({
+      type: 'series.patch',
+      id: idOf('iv21'),
+      patch: { compareWith: { id: idOf('close'), side: 'primary' } } as never,
+    });
+    expect('compareWith' in find(ctx, 'iv21')).toBe(false);
+  });
+
+  it('goes back to automatic when its other side is removed', () => {
+    const { actor, ctx, idOf } = start();
+    const px = idOf('close');
+    actor.send({
+      type: 'series.setCompareWith',
+      id: idOf('iv21'),
+      with: { id: px, side: 'primary' },
+    });
+    actor.send({ type: 'series.remove', id: px });
+    expect('compareWith' in find(ctx, 'iv21')).toBe(false);
+  });
+});
+
 describe('a compare function on a metric (series.setCompareFn)', () => {
   it('sets and clears the function on a metric, and a preset tells them apart', () => {
     const { actor, ctx, idOf } = start();

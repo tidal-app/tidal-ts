@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { createActorContext } from '@xstate/react';
 import type { InspectionEvent, Observer } from 'xstate';
 import type { DeriveOp, PairOp } from '@tidal-ts/core';
-import type { AxisRange, PairLensOp, SeriesConfig } from '@tidal-ts/chart';
+import type { AxisRange, CompareWith, PairLensOp, SeriesConfig } from '@tidal-ts/chart';
 import {
   activeSlot,
   terminalMachine,
@@ -202,6 +202,16 @@ export function useSetCompareFn(): (id: string, fn: PairOp | null) => void {
   const ref = TerminalContext.useActorRef();
   return useCallback(
     (id: string, fn: PairOp | null) => ref.send({ type: 'series.setCompareFn', id, fn }),
+    [ref],
+  );
+}
+
+/** Wire a compare's other side by hand, or `null` for automatic. */
+export function useSetCompareWith(): (id: string, other: CompareWith | null) => void {
+  const ref = TerminalContext.useActorRef();
+  return useCallback(
+    (id: string, other: CompareWith | null) =>
+      ref.send({ type: 'series.setCompareWith', id, with: other }),
     [ref],
   );
 }

@@ -94,6 +94,7 @@ import {
   type SeriesAxis,
   type SeriesStyle,
   type SeriesConfig,
+  type CompareWith,
 } from '@tidal-ts/chart';
 import { axisForAdd, canAddUnit, type AxisMember } from './axisPolicy.js';
 
@@ -405,7 +406,9 @@ export type TerminalEvent =
   | {
       type: 'series.patch';
       id: string;
-      patch: Partial<Omit<SeriesConfig, 'axis' | 'axisGroup' | 'parentIds' | 'compareFn'>>;
+      patch: Partial<
+        Omit<SeriesConfig, 'axis' | 'axisGroup' | 'parentIds' | 'compareFn' | 'compareWith'>
+      >;
     }
   | { type: 'series.toggleVisible'; id: string }
   /** Set or clear the function a compare applies to a metric
@@ -414,6 +417,10 @@ export type TerminalEvent =
    *  refuses. Allowed with no comparison named: the function sleeps until
    *  there is one, and the machine cannot see whether there is. */
   | { type: 'series.setCompareFn'; id: string; fn: PairOp | null }
+  /** Wire a compare's other side by hand ({@link SeriesConfig.compareWith}),
+   *  or `null` to make it automatic again. Refused for anything
+   *  {@link compareWithAllowed} refuses. */
+  | { type: 'series.setCompareWith'; id: string; with: CompareWith | null }
   /** The PAIR's own eye — hides both legs at once. Each leg keeps its own
    *  `visible`, so unhiding the pair restores what each leg was rather than
    *  switching everything on (Peter, 2026-08-18). */
@@ -1559,7 +1566,7 @@ export function dataColumnsAllowed(
 function coherentPatch(c: SeriesConfig, patch: Partial<SeriesConfig>): SeriesConfig {
   // `compareFn` is set only through `series.setCompareFn` and its guard; a
   // patch that names it (an untyped caller) is not let around that guard.
-  const { compareFn: _ignored, ...asked } = patch;
+  const { compareFn: _ignored, compareWith: _alsoIgnored, ...asked } = patch;
   return keepCompareFnCoherent(drawablePatch(c, asked));
 }
 
@@ -1583,9 +1590,25 @@ function drawablePatch(c: SeriesConfig, patch: Partial<SeriesConfig>): SeriesCon
  * review). Everything else passes through unchanged.
  */
 function keepCompareFnCoherent(c: SeriesConfig): SeriesConfig {
-  if (!c.compareFn || compareFnAllowed(c)) return c;
-  const { compareFn: _drop, ...rest } = c;
+  if ((!c.compareFn && !c.compareWith) || compareFnAllowed(c)) return c;
+  const { compareFn: _drop, compareWith: _dropWith, ...rest } = c;
   return rest;
+}
+
+/** Rows with every hand-wired compare that names a config no longer in them
+ *  made automatic again — run after anything removes configs, so a saved
+ *  config never points at nothing. */
+function dropDanglingCompareWith(rows: RowState[]): RowState[] {
+  const ids = new Set(flatConfigs(rows).map((c) => c.id));
+  if (flatConfigs(rows).every((c) => !c.compareWith || ids.has(c.compareWith.id))) return rows;
+  return rows.map((r) => ({
+    ...r,
+    configs: r.configs.map((c) => {
+      if (!c.compareWith || ids.has(c.compareWith.id)) return c;
+      const { compareWith: _drop, ...rest } = c;
+      return rest;
+    }),
+  }));
 }
 
 /** Bar price columns in the bar's own order. */
@@ -2373,8 +2396,30 @@ function comparableMetric(c: SeriesConfig): boolean {
 }
 
 /**
+ * Whether `other` can be wired by hand as `target`'s compare other side
+ * ({@link SeriesConfig.compareWith}): the target must be able to carry a
+ * compare at all ({@link compareFnAllowed}), and the other side must be a
+ * different config with one line to read.
+ */
+export function compareWithAllowed(target: SeriesConfig, other: SeriesConfig): boolean {
+  if (!compareFnAllowed(target) || other.id === target.id) return false;
+  // The other side is ONE line, read from its own spec: the same refusals as
+  // a function's metric, except that a study is a fine other side (price
+  // against its own SMA).
+  if (other.group || other.column.startsWith(COMPARE_PREFIX)) return false;
+  if (other.style === 'band' || other.style === 'lines') return false;
+  if (other.fan && other.fan.length > 0) return false;
+  if (other.derive) {
+    if (hasPairOp(other.derive) || usesCompare(other.derive)) return false;
+    if (opIsMulti(other.derive.op) || opIsBand(other.derive.op)) return false;
+  }
+  return true;
+}
+
+/**
  * Whether a seated config can carry a compare function
- * ({@link SeriesConfig.compareFn}).
+ * ({@link SeriesConfig.compareFn}) or a hand-wired other side
+ * ({@link SeriesConfig.compareWith}).
  *
  * Only the ROOT of a chain — a metric, raw or a derived catalog metric, never
  * a study: the function sits straight after the metric and every study on it
@@ -2399,6 +2444,9 @@ export function compareFnAllowed(c: SeriesConfig): boolean {
 }
 
 export function canonRows(rows: readonly RowState[]): string {
+  // A hand-wired compare names its other side by config id, which is minted;
+  // it hashes by what that config draws (its column) and the side instead.
+  const columnOf = new Map(rows.flatMap((r) => r.configs.map((c) => [c.id, c.column] as const)));
   return JSON.stringify(
     rows.map((r) => {
       // Axis membership is preset identity — but `axisGroup` is a MINTED config
@@ -2460,6 +2508,14 @@ export function canonRows(rows: readonly RowState[]): string {
           // Appended only when set, so a config without one hashes exactly as
           // it did before the field existed and a saved preset still matches.
           ...(c.compareFn ? [c.compareFn] : []),
+          // …and what it reads as its other side, when that is wired by hand.
+          // Appended the same way, after a placeholder for an absent function.
+          ...(c.compareWith
+            ? [
+                ...(c.compareFn ? [] : [null]),
+                [columnOf.get(c.compareWith.id) ?? null, c.compareWith.side],
+              ]
+            : []),
         ]),
       ];
     }),
@@ -2644,6 +2700,16 @@ export const terminalMachine = setup({
       // Clearing is always allowed: a function persisted on something that
       // can no longer carry one must still be removable.
       return event.fn === null || (isPairOp(event.fn) && compareFnAllowed(target));
+    },
+    canSetCompareWith: ({ context, event }) => {
+      if (event.type !== 'series.setCompareWith') return false;
+      const all = flatConfigs(context.rows);
+      const target = all.find((c) => c.id === event.id);
+      if (!target) return false;
+      if (event.with === null) return true;
+      if (event.with.side !== 'primary' && event.with.side !== 'comparison') return false;
+      const other = all.find((c) => c.id === event.with!.id);
+      return !!other && compareWithAllowed(target, other);
     },
     canSetStudyParam: ({ context, event }) =>
       event.type === 'series.setStudyParam' &&
@@ -3091,7 +3157,7 @@ export const terminalMachine = setup({
         }));
         // Not only the host row: an oscillator on its own row is in the
         // cascade, and its row must not stay behind as an empty pane.
-        return pruneEmptied(context.rows, mapped);
+        return dropDanglingCompareWith(pruneEmptied(context.rows, mapped));
       },
       // Neither pointer may point at a removed series (or a cascaded dependent).
       selected: ({ context, event }) =>
@@ -3170,6 +3236,26 @@ export const terminalMachine = setup({
                   // that never had a function persist the same shape.
                   const { compareFn: _drop, ...rest } = c;
                   return event.fn ? { ...rest, compareFn: event.fn } : rest;
+                }),
+              }
+            : r,
+        );
+      },
+    }),
+    setCompareWith: assign({
+      rows: ({ context, event }) => {
+        if (event.type !== 'series.setCompareWith') return context.rows;
+        return context.rows.map((r) =>
+          r.configs.some((c) => c.id === event.id)
+            ? {
+                ...r,
+                configs: r.configs.map((c) => {
+                  if (c.id !== event.id) return c;
+                  // Automatic again by REMOVING the key, as for the function.
+                  const { compareWith: _drop, ...rest } = c;
+                  return event.with
+                    ? { ...rest, compareWith: { id: event.with.id, side: event.with.side } }
+                    : rest;
                 }),
               }
             : r,
@@ -3570,7 +3656,7 @@ export const terminalMachine = setup({
           .map((r) => ({ ...r, configs: r.configs.filter((c) => !doomed.has(c.id)) }));
         // Removing the remainder row would leave the stack with none, so the
         // first survivor takes over as the one that absorbs slack.
-        return pruneEmptied(context.rows, after);
+        return dropDanglingCompareWith(pruneEmptied(context.rows, after));
       },
       // Removing a row drops its series for good, so a pointer into it can't return
       // (unlike a ticker switch) — clear both (mirrors removeSeries).
@@ -3648,6 +3734,7 @@ export const terminalMachine = setup({
     'series.remove': { actions: 'removeSeries' },
     'series.patch': { actions: 'patchSeries' },
     'series.setCompareFn': { guard: 'canSetCompareFn', actions: 'setCompareFn' },
+    'series.setCompareWith': { guard: 'canSetCompareWith', actions: 'setCompareWith' },
     'series.toggleVisible': { actions: 'toggleVisible' },
     'group.toggleVisible': { actions: 'toggleGroupVisible' },
     'group.remove': { actions: 'removeGroup' },
