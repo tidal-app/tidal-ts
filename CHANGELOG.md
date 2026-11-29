@@ -2,6 +2,33 @@
 
 All packages release together on one version.
 
+## 0.26.0 — 2026-11-29
+
+A compare's other side can be locked to a symbol (`SPY`) instead of reading
+the bar's comparison.
+
+- **`SeriesConfig.compareOn`** (chart): the locked symbol. Set on the root of a
+  chain, like `compareFn`: the automatic other side becomes the same chain on
+  this symbol, and a wiring with `side: 'comparison'` reads on it. Unlike the
+  rest of a compare it never sleeps, since it does not depend on the bar.
+- **`SourceInput.pinned`** (chart): the locked symbols' series, keyed by
+  symbol. The fold joins each one under its own prefix, only when a config on
+  the source reads it. A spec that reads only a locked symbol no longer pulls
+  the bar's comparison onto the series. `foldKey` now changes with the raw
+  compare columns, not only the sources that have one, so a raw leg on a new
+  locked symbol re-folds.
+- **`pinnedPrefix(symbol)`**, **`isPinnableSymbol`**, **`underPrefix`**,
+  **`readsPrefix`**, **`readsColumn`** (core): a locked symbol's columns are
+  `cmp_@SPY_close`. They start with `cmp_` on purpose, so everything that
+  treats another symbol's columns specially (dashing, the refusal to compare a
+  compare) treats them the same. `underPrefix` moves an input's raw columns
+  onto a prefix and keeps a nested spec's shape.
+- **`series.setCompareOn`** (terminal), with the hook `useSetCompareOn`:
+  `null` unlocks. Refused where `compareFnAllowed` refuses and for a name
+  `isPinnableSymbol` refuses; unlocking is always allowed. A patch cannot set
+  it, and a metric that stops being able to carry a compare drops it. Preset
+  identity includes the symbol, the one symbol a preset carries.
+
 ## 0.25.0 — 2026-11-29
 
 A compare can be wired to ONE line of a config that draws several.

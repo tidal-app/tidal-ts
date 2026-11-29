@@ -216,6 +216,15 @@ export function useSetCompareWith(): (id: string, other: CompareWith | null) => 
   );
 }
 
+/** Lock a compare's other side to a symbol, or `null` for the comparison. */
+export function useSetCompareOn(): (id: string, symbol: string | null) => void {
+  const ref = TerminalContext.useActorRef();
+  return useCallback(
+    (id: string, symbol: string | null) => ref.send({ type: 'series.setCompareOn', id, symbol }),
+    [ref],
+  );
+}
+
 export function useSetStudyParam(): (id: string, name: string, value: number) => void {
   const ref = TerminalContext.useActorRef();
   return useCallback(

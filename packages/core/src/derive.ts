@@ -74,6 +74,50 @@ export type DeriveOp = TidalOp | (string & {});
  */
 export const COMPARE_PREFIX = 'cmp_';
 
+/**
+ * The column prefix for a series of a **locked symbol** — a compare whose
+ * other side is a fixed ticker (`SPY`) rather than the bar's comparison:
+ * `cmp_@SPY_close`. It starts with {@link COMPARE_PREFIX} on purpose: a
+ * locked-symbol column IS another symbol's reading, so everything that treats
+ * comparison columns specially (the dashed texture, the refusal to compare a
+ * compare, the joins) treats it the same way. The `@` keeps it apart from the
+ * comparison's own columns, which never start with one.
+ */
+export const pinnedPrefix = (symbol: string): string => `${COMPARE_PREFIX}@${symbol}_`;
+
+/** Whether `symbol` can name a locked symbol's columns: letters, digits and
+ *  `.` `-` `^` only — never `_`, which ends the prefix. */
+export const isPinnableSymbol = (symbol: string): boolean => /^[A-Za-z0-9.^-]{1,32}$/.test(symbol);
+
+/**
+ * Rebind an input onto the columns under `prefix`: the prefix lands on the
+ * raw column LEAVES, so a nested spec keeps its shape and reads another
+ * symbol's columns — `sma(close)` under `cmp_@SPY_` reads `cmp_@SPY_close`.
+ * A leaf already reading another symbol (any {@link COMPARE_PREFIX} column)
+ * is left alone: prefixing it again would name a column no join carries.
+ */
+export function underPrefix(input: DeriveInput, prefix: string): DeriveInput {
+  if (typeof input === 'string')
+    return input.startsWith(COMPARE_PREFIX) ? input : `${prefix}${input}`;
+  if (isPickedInput(input))
+    return { from: underPrefix(input.from, prefix) as DeriveSpec, output: input.output };
+  return { ...input, inputs: (input.inputs ?? []).map((i) => underPrefix(i, prefix)) };
+}
+
+/** Whether any raw column `spec` reads, at any depth, passes `test`. */
+export function readsColumn(spec: DeriveSpec, test: (column: string) => boolean): boolean {
+  if (!isSpecLike(spec)) return false;
+  return (spec.inputs ?? []).some((i) =>
+    typeof i === 'string'
+      ? test(i)
+      : readsColumn(isPickedInput(i) ? i.from : (i as DeriveSpec), test),
+  );
+}
+
+/** Whether any raw column `spec` reads, at any depth, starts with `prefix`. */
+export const readsPrefix = (spec: DeriveSpec, prefix: string): boolean =>
+  readsColumn(spec, (column) => column.startsWith(prefix));
+
 /** The two-input (pair) subset of {@link DeriveOp}. */
 export type PairOp = 'diff' | 'ratio' | 'logRatio';
 

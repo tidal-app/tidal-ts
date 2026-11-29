@@ -26,6 +26,10 @@ import {
   studyColumn,
   withStudyColumn,
   isStudyOp,
+  pinnedPrefix,
+  isPinnableSymbol,
+  underPrefix,
+  readsPrefix,
   type DeriveSpec,
 } from './derive.js';
 import { ADOPTED_STUDIES } from './studyCatalog.js';
@@ -853,5 +857,54 @@ describe('isStudyOp — a study is a study even with nothing to tune', () => {
     expect(isStudyOp('obv')).toBe(true);
     expect(isStudyOp('sma')).toBe(true);
     expect(isStudyOp('realizedVol')).toBe(false);
+  });
+});
+
+describe('locked symbols — pinnedPrefix / underPrefix / readsPrefix', () => {
+  const SPY = pinnedPrefix('SPY');
+
+  it('names a locked symbol under the compare prefix, apart from the comparison', () => {
+    expect(SPY).toBe('cmp_@SPY_');
+    expect(SPY.startsWith('cmp_')).toBe(true);
+  });
+
+  it('accepts ticker names and refuses what would break the prefix', () => {
+    for (const ok of ['SPY', 'BRK.B', '^VIX', 'ES-F', 'aapl'])
+      expect(isPinnableSymbol(ok)).toBe(true);
+    for (const bad of ['', 'A_B', 'SP Y', 'x'.repeat(33), 'A/B', '@SPY'])
+      expect(isPinnableSymbol(bad)).toBe(false);
+  });
+
+  it('moves a raw column, a nested spec and a picked output onto the prefix', () => {
+    expect(underPrefix('close', SPY)).toBe('cmp_@SPY_close');
+    const sma: DeriveSpec = { op: 'sma', inputs: ['close'], params: { period: 20 } };
+    expect(underPrefix(sma, SPY)).toEqual({ ...sma, inputs: ['cmp_@SPY_close'] });
+    const picked = {
+      from: { op: 'bollinger', inputs: ['close'], params: { period: 20 } },
+      output: 'upper',
+    };
+    expect(underPrefix(picked, SPY)).toEqual({
+      from: { ...picked.from, inputs: ['cmp_@SPY_close'] },
+      output: 'upper',
+    });
+    const chain: DeriveSpec = { op: 'ema', inputs: [sma], params: { period: 5 } };
+    expect(readsPrefix(underPrefix(chain, SPY) as DeriveSpec, SPY)).toBe(true);
+  });
+
+  it('leaves a column that already reads another symbol alone', () => {
+    expect(underPrefix('cmp_close', SPY)).toBe('cmp_close');
+    expect(underPrefix('cmp_@QQQ_close', SPY)).toBe('cmp_@QQQ_close');
+  });
+
+  it('readsPrefix finds the prefix at any depth, and only that prefix', () => {
+    const deep: DeriveSpec = {
+      op: 'ratio',
+      inputs: ['close', { op: 'sma', inputs: ['cmp_@SPY_close'], params: { period: 3 } }],
+    };
+    expect(readsPrefix(deep, SPY)).toBe(true);
+    expect(readsPrefix(deep, pinnedPrefix('QQQ'))).toBe(false);
+    expect(readsPrefix({ op: 'ratio', inputs: ['close', 'cmp_close'] }, SPY)).toBe(false);
+    // Persisted garbage is "reads nothing", never a throw.
+    expect(readsPrefix({} as DeriveSpec, SPY)).toBe(false);
   });
 });
