@@ -447,6 +447,12 @@ export interface SeriesConfig {
    * The other side is read as its own PLAIN output, never its compare — so
    * two metrics wired to each other, or a metric wired to its own study, form
    * no cycle.
+   *
+   * The other config may be on **another source** (ATM vol against realized
+   * vol on price). The host rebinds its input under `sourcePrefix(source)`
+   * (`~price_close`) before any symbol prefix, and the fold joins that
+   * source's raw columns onto the metric's rows; its spec runs there, on the
+   * metric's rows, like every other part of a compare.
    */
   compareWith?: CompareWith;
   /**

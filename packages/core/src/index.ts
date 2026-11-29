@@ -52,6 +52,10 @@ export {
   readsPrefix,
   readsColumn,
   stripOtherSymbol,
+  sourcePrefix,
+  isSourceKey,
+  parseOtherPrefix,
+  otherPrefixOf,
   deriveId,
   deriveLineage,
   inputNames,
@@ -128,7 +132,7 @@ export {
   type SessionSegmentOptions,
 } from './sessions.js';
 export { monthlyExpirations, thirdFriday } from './expirations.js';
-export { holdAcrossGrid, holdVolAcrossGrid, type HeldSchema } from './regrid.js';
+export { holdAcrossGrid, holdVolAcrossGrid, lastInEachGrain, type HeldSchema } from './regrid.js';
 
 // The corpus adoption (TDL-STUDYCAT). `ADOPTED_STUDIES` is exported so the
 // count is assertable and a widening of `adoptable` is a visible edit.

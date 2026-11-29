@@ -187,6 +187,77 @@ export function holdAcrossGrid<S extends SeriesSchema>(
 }
 
 /**
+ * The reverse of {@link holdAcrossGrid}: a **finer** series read at a coarse
+ * series' keys. For each key `K` in `keys`, the last row of `fine` in
+ * `[K, K + grainMs)`, keyed at `K`; a key with no such row is a gap. So a
+ * one-minute price series read on the daily vol rows gives each day its last
+ * minute, keyed where that day's vol row is, and a join on those keys pairs
+ * the two days exactly. Joining the minutes as they are would pair each day
+ * with the last minute BEFORE its key, which is the previous day's.
+ *
+ * `keys` must be ascending. Number and string columns only, like the hold.
+ */
+export function lastInEachGrain(
+  fine: TimeSeries<SeriesSchema>,
+  keys: ArrayLike<number>,
+  grainMs: number,
+): TimeSeries<SeriesSchema> {
+  const [keySpec, ...valueSpecs] = fine.schema as unknown as readonly {
+    name: string;
+    kind: string;
+  }[];
+  if (keySpec!.kind !== 'time')
+    throw new Error(`lastInEachGrain: "${fine.name}" is keyed by ${keySpec!.kind}, not time`);
+  if (!(grainMs > 0))
+    throw new Error(`lastInEachGrain: grainMs must be a positive number of ms, not ${grainMs}`);
+  const fineKeys = (fine.keyColumn() as unknown as { begin: Float64Array }).begin;
+  const n = fine.length;
+  const rows = new Int32Array(keys.length);
+  let j = -1;
+  let prev = -Infinity;
+  for (let i = 0; i < keys.length; i += 1) {
+    const k = keys[i]!;
+    if (!(k >= prev))
+      throw new Error(`lastInEachGrain: keys must be ascending; key ${i} (${k}) follows ${prev}`);
+    prev = k;
+    // The last fine row before the grain ends...
+    while (j + 1 < n && fineKeys[j + 1]! < k + grainMs) j += 1;
+    // ...and only if it falls in the grain.
+    rows[i] = j >= 0 && fineKeys[j]! >= k ? j : -1;
+  }
+  const columns: Record<string, Float64Array | (string | undefined)[]> = {
+    [keySpec!.name]: Float64Array.from(keys),
+  };
+  for (const spec of valueSpecs) {
+    const src = (fine as unknown as { column(n: string): HeldColumn }).column(spec.name);
+    if (spec.kind === 'number') {
+      const out = new Float64Array(keys.length);
+      for (let i = 0; i < keys.length; i += 1) {
+        const v = rows[i]! < 0 ? undefined : src.at(rows[i]!);
+        out[i] = typeof v === 'number' ? v : NaN;
+      }
+      columns[spec.name] = out;
+    } else if (spec.kind === 'string') {
+      const out = new Array<string | undefined>(keys.length);
+      for (let i = 0; i < keys.length; i += 1)
+        out[i] = rows[i]! < 0 ? undefined : (src.at(rows[i]!) as string | undefined);
+      columns[spec.name] = out;
+    } else {
+      throw new Error(
+        `lastInEachGrain: column "${spec.name}" of "${fine.name}" is ${spec.kind}; only number and string columns can be read`,
+      );
+    }
+  }
+  type FromColumnsInput = Parameters<typeof TimeSeries.fromColumns>[0];
+  const schema = [keySpec, ...valueSpecs.map((c) => ({ ...c, required: false }))];
+  return TimeSeries.fromColumns({
+    name: fine.name,
+    schema: schema as unknown as FromColumnsInput['schema'],
+    columns: columns as unknown as FromColumnsInput['columns'],
+  }) as unknown as TimeSeries<SeriesSchema>;
+}
+
+/**
  * Re-key `coarse` onto `times`, holding each source row across every target
  * timestamp that falls on its day.
  *
