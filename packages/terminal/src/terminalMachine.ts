@@ -2729,7 +2729,8 @@ export const terminalMachine = setup({
       if (event.with === null) return true;
       if (event.with.side !== 'primary' && event.with.side !== 'comparison') return false;
       const output = event.with.output;
-      if (output !== undefined && typeof output !== 'string') return false;
+      // A name, or none: an empty name would be stored as none.
+      if (output !== undefined && (typeof output !== 'string' || output === '')) return false;
       const other = all.find((c) => c.id === event.with!.id);
       return !!other && compareWithAllowed(target, other, output);
     },
