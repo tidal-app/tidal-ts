@@ -2812,6 +2812,25 @@ describe('the output picker: which output a study reads (TDL-STUDYCHAIN step 2)'
     expect(all(ctx).find((c) => c.id === band.id)!.unit).toBe('$');
   });
 
+  it('a study of a LOCKED symbol can be retuned: its unit is the column’s (review on #50)', () => {
+    const spec = { op: 'sma', inputs: ['cmp_@SPY_close'], params: { period: 20 } };
+    const rows: RowState[] = [
+      {
+        id: 'top',
+        height: 0,
+        configs: [cfg(deriveId(spec), { derive: spec, unit: '$', source: 'price' })],
+      },
+    ];
+    const { actor, ctx, idOf } = start(rows);
+    const id = idOf(deriveId(spec));
+    expect(respecAllowed(ctx(), id, 'period', 30)).toBe(true);
+    actor.send({ type: 'series.setStudyParam', id, name: 'period', value: 30 });
+    const after = all(ctx).find((c) => c.id === id)!;
+    expect(after.derive!.params!.period).toBe(30);
+    // Recomputed from the column it reads, which is a price on another symbol.
+    expect(after.unit).toBe('$');
+  });
+
   it('a PAIR is not offered the picker, even with a picked band leg', () => {
     const { actor, ctx, idOf } = start();
     actor.send({ type: 'series.addStudy', targetId: idOf('close'), op: 'donchian', period: 20 });
@@ -3977,6 +3996,74 @@ describe('a hand-wired compare (series.setCompareWith)', () => {
     expect(find(ctx, 'iv21').compareWith).toEqual({ id: px, side: 'primary' });
     actor.send({ type: 'series.setDataColumns', id: px, columns: ['open', 'close'] });
     expect('compareWith' in find(ctx, 'iv21')).toBe(false);
+  });
+});
+
+describe('a compare locked to a symbol (series.setCompareOn)', () => {
+  it('locks and unlocks, and a preset tells them apart', () => {
+    const { actor, ctx, idOf } = start();
+    const iv = idOf('iv21');
+    const before = canonRows(ctx().rows);
+    actor.send({ type: 'series.setCompareOn', id: iv, symbol: 'SPY' });
+    expect(find(ctx, 'iv21').compareOn).toBe('SPY');
+    const spy = canonRows(ctx().rows);
+    expect(spy).not.toBe(before);
+    actor.send({ type: 'series.setCompareOn', id: iv, symbol: 'QQQ' });
+    // The symbol is part of the look: a preset carries it.
+    expect(canonRows(ctx().rows)).not.toBe(spy);
+    actor.send({ type: 'series.setCompareOn', id: iv, symbol: null });
+    expect('compareOn' in find(ctx, 'iv21')).toBe(false);
+    expect(canonRows(ctx().rows)).toBe(before);
+  });
+
+  it('hashes apart from a function or a wiring in the same place', () => {
+    const { actor, ctx, idOf } = start();
+    const iv = idOf('iv21');
+    actor.send({ type: 'series.setCompareFn', id: iv, fn: 'ratio' });
+    actor.send({ type: 'series.setCompareOn', id: iv, symbol: 'SPY' });
+    const fnAndLock = canonRows(ctx().rows);
+    actor.send({ type: 'series.setCompareFn', id: iv, fn: null });
+    expect(canonRows(ctx().rows)).not.toBe(fnAndLock);
+    const json = JSON.parse(canonRows(ctx().rows));
+    const row = json[0][1].find((c: unknown[]) => c[0] === 'iv21');
+    // Function slot, wiring slot, then the symbol.
+    expect(row.slice(23)).toEqual([null, null, 'SPY']);
+  });
+
+  it('refuses a name that would break the column prefix, and a study', () => {
+    const { actor, ctx, idOf } = start();
+    const iv = idOf('iv21');
+    for (const bad of ['', 'A_B', 'S P Y', 42 as never])
+      actor.send({ type: 'series.setCompareOn', id: iv, symbol: bad });
+    expect('compareOn' in find(ctx, 'iv21')).toBe(false);
+    actor.send({ type: 'series.addStudy', targetId: iv, op: 'sma', period: 20 });
+    actor.send({ type: 'series.setCompareOn', id: idOf(deriveId(SMA20)), symbol: 'SPY' });
+    expect(find(ctx, deriveId(SMA20)).compareOn).toBeUndefined();
+  });
+
+  it('is not set by a patch, and is dropped when the metric becomes a leg', () => {
+    const { actor, ctx, idOf, leg } = start();
+    actor.send({ type: 'series.patch', id: idOf('iv21'), patch: { compareOn: 'SPY' } as never });
+    expect('compareOn' in find(ctx, 'iv21')).toBe(false);
+    actor.send({ type: 'series.add', catalogId: 'iv63' });
+    actor.send({ type: 'series.setCompareOn', id: idOf('iv63'), symbol: 'SPY' });
+    expect(find(ctx, 'iv63').compareOn).toBe('SPY');
+    actor.send({
+      type: 'series.addPair',
+      a: { metricId: leg('iv63') },
+      b: { metricId: leg('iv21') },
+      op: 'none',
+    });
+    expect('compareOn' in find(ctx, 'iv63')).toBe(false);
+  });
+
+  it('can always be unlocked, even where it could not be set now', () => {
+    const rows: RowState[] = [
+      { id: 'top', height: 0, configs: [cfg('iv21', { style: 'band', compareOn: 'SPY' })] },
+    ];
+    const { actor, ctx, idOf } = start(rows);
+    actor.send({ type: 'series.setCompareOn', id: idOf('iv21'), symbol: null });
+    expect(find(ctx, 'iv21').compareOn).toBeUndefined();
   });
 });
 

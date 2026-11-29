@@ -98,6 +98,80 @@ describe('foldSources', () => {
   });
 });
 
+describe('a locked symbol (SourceInput.pinned)', () => {
+  const spy = generatePriceSeries(DEMO_INSTRUMENTS[2]!, { bars: 40 }) as unknown as ChartSeries;
+  const vsSpy: DeriveSpec = { op: 'ratio', inputs: ['close', 'cmp_@SPY_close'] };
+
+  it('joins under its own prefix when a spec or a raw leg reads it', () => {
+    const spread = cfg({ id: 's-1', column: deriveId(vsSpy), derive: vsSpy });
+    const out = foldSources({ price: { series: price, pinned: { SPY: spy } } }, [spread]);
+    const cols = sourceFacts(out).columns.price!;
+    expect(cols.has('cmp_@SPY_close')).toBe(true);
+    expect(cols.has(deriveId(vsSpy))).toBe(true);
+
+    const leg = cfg({ id: 's-2', column: 'cmp_@SPY_close' });
+    const raw = foldSources({ price: { series: price, pinned: { SPY: spy } } }, [leg]);
+    expect(carries(sourceFacts(raw), leg)).toBe(true);
+  });
+
+  it('joins the values of the locked symbol, row for row', () => {
+    const leg = cfg({ id: 's-2', column: 'cmp_@SPY_close' });
+    const out = foldSources({ price: { series: price, pinned: { SPY: spy } } }, [leg]).price!;
+    expect(lastRow(out)!['cmp_@SPY_close']).toBe(lastRow(spy)!.close);
+  });
+
+  it('draws with no comparison named, and does not pull the comparison in', () => {
+    const spread = cfg({ id: 's-1', column: deriveId(vsSpy), derive: vsSpy });
+    const out = foldSources({ price: { series: price, compare, pinned: { SPY: spy } } }, [spread]);
+    const cols = sourceFacts(out).columns.price!;
+    expect(cols.has(deriveId(vsSpy))).toBe(true);
+    // The comparison is held, but nothing reads it: no join.
+    expect(cols.has('cmp_close')).toBe(false);
+  });
+
+  it('costs no join when nothing reads it, and never joins a refused name', () => {
+    const plain = cfg({ id: 's-1', column: 'close' });
+    const idle = foldSources({ price: { series: price, pinned: { SPY: spy } } }, [plain]);
+    expect(sourceFacts(idle).columns.price!.has('cmp_@SPY_close')).toBe(false);
+
+    const bad = cfg({ id: 's-2', column: 'cmp_@A_B_close' });
+    const refused = foldSources({ price: { series: price, pinned: { A_B: spy } } }, [bad]);
+    expect(sourceFacts(refused).columns.price!.has('cmp_@A_B_close')).toBe(false);
+  });
+
+  it('joins two locked symbols side by side', () => {
+    const vsQqq: DeriveSpec = { op: 'ratio', inputs: ['close', 'cmp_@QQQ_close'] };
+    const out = foldSources({ price: { series: price, pinned: { SPY: spy, QQQ: compare } } }, [
+      cfg({ id: 's-1', column: deriveId(vsSpy), derive: vsSpy }),
+      cfg({ id: 's-2', column: deriveId(vsQqq), derive: vsQqq }),
+    ]);
+    const cols = sourceFacts(out).columns.price!;
+    expect(cols.has(deriveId(vsSpy))).toBe(true);
+    expect(cols.has(deriveId(vsQqq))).toBe(true);
+    // Each reads its own symbol's values, not the other's.
+    const last = lastRow(out.price!)!;
+    expect(last['cmp_@SPY_close']).toBe(lastRow(spy)!.close);
+    expect(last['cmp_@QQQ_close']).toBe(lastRow(compare)!.close);
+    expect(last[deriveId(vsSpy)]).toBeCloseTo(last.close! / lastRow(spy)!.close!);
+  });
+
+  it('folds at the coarse grain and is held across the grid, like the comparison', () => {
+    const DAY = 86_400_000;
+    const grid = Array.from(
+      { length: 3 * vol.length },
+      (_, i) => (vol.keyColumn() as unknown as { begin: Float64Array }).begin[0]! + i * (DAY / 3),
+    );
+    const spyVol = generateVolSeries('SPY', { bars: 40 }) as unknown as ChartSeries;
+    const leg = cfg({ id: 's-1', column: 'cmp_@SPY_iv21', source: 'vol' });
+    const out = foldSources(
+      { vol: { series: vol, pinned: { SPY: spyVol }, hold: { grid, grainMs: DAY } } },
+      [leg],
+    ).vol!;
+    expect(out.length).toBe(grid.length);
+    expect(lastRow(out)!['cmp_@SPY_iv21']).toBe(lastRow(spyVol)!.iv21);
+  });
+});
+
 describe('foldKey', () => {
   it('ignores presentation and order; changes with the specs and the raw-compare set', () => {
     const a = cfg({ id: 's-1', column: deriveId(sma), derive: sma, color: 'blue' });
@@ -112,6 +186,10 @@ describe('foldKey', () => {
     expect(foldKey([a, b])).not.toBe(foldKey([b]));
     const leg = cfg({ id: 's-3', column: 'cmp_close' });
     expect(foldKey([a, b, leg])).not.toBe(foldKey([a, b]));
+    // A raw leg on a LOCKED symbol needs its own join, even on a source that
+    // already joins the comparison for another leg.
+    const locked = cfg({ id: 's-4', column: 'cmp_@SPY_close' });
+    expect(foldKey([a, b, leg, locked])).not.toBe(foldKey([a, b, leg]));
   });
 });
 

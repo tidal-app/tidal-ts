@@ -74,6 +74,67 @@ export type DeriveOp = TidalOp | (string & {});
  */
 export const COMPARE_PREFIX = 'cmp_';
 
+/**
+ * The column prefix for a series of a **locked symbol** — a compare whose
+ * other side is a fixed ticker (`SPY`) rather than the bar's comparison:
+ * `cmp_@SPY_close`. It starts with {@link COMPARE_PREFIX} on purpose: a
+ * locked-symbol column IS another symbol's reading, so everything that treats
+ * comparison columns specially (the dashed texture, the refusal to compare a
+ * compare, the joins) treats it the same way. The `@` keeps it apart from the
+ * comparison's own columns, which never start with one.
+ */
+export const pinnedPrefix = (symbol: string): string => `${COMPARE_PREFIX}@${symbol}_`;
+
+/**
+ * A column with any other-symbol prefix taken off — the comparison's (`cmp_`)
+ * or a locked symbol's (`cmp_@SPY_`): `cmp_@SPY_iv21` and `cmp_iv21` both give
+ * `iv21`. The name to look up a label or a unit by, which does not depend on
+ * whose reading it is. A column with neither prefix comes back as it is.
+ */
+export function stripOtherSymbol(column: string): string {
+  if (!column.startsWith(COMPARE_PREFIX)) return column;
+  const rest = column.slice(COMPARE_PREFIX.length);
+  if (!rest.startsWith('@')) return rest;
+  // A pinnable symbol never holds `_`, so the first one ends the prefix.
+  const end = rest.indexOf('_');
+  return end > 1 ? rest.slice(end + 1) : rest;
+}
+
+/** Whether `symbol` can name a locked symbol's columns: letters, digits and
+ *  `.` `-` `^` only — never `_`, which ends the prefix. */
+export const isPinnableSymbol = (symbol: string): boolean => /^[A-Za-z0-9.^-]{1,32}$/.test(symbol);
+
+/**
+ * Rebind an input onto the columns under `prefix`: the prefix lands on the
+ * raw column LEAVES, so a nested spec keeps its shape and reads another
+ * symbol's columns — `sma(close)` under `cmp_@SPY_` reads `cmp_@SPY_close`.
+ * A leaf already reading another symbol (any {@link COMPARE_PREFIX} column)
+ * is left alone: prefixing it again would name a column no join carries.
+ */
+export function underPrefix(input: DeriveInput, prefix: string): DeriveInput {
+  if (typeof input === 'string')
+    return input.startsWith(COMPARE_PREFIX) ? input : `${prefix}${input}`;
+  if (isPickedInput(input))
+    return { from: underPrefix(input.from, prefix) as DeriveSpec, output: input.output };
+  return { ...input, inputs: (input.inputs ?? []).map((i) => underPrefix(i, prefix)) };
+}
+
+/** Whether any raw column `spec` reads, at any depth, passes `test`. */
+export function readsColumn(spec: DeriveSpec, test: (column: string) => boolean): boolean {
+  // `Array.isArray`: persisted state is untyped here, and a stored spec with a
+  // non-array `inputs` reads as "reads nothing", never a throw mid-fold.
+  if (!isSpecLike(spec) || !Array.isArray(spec.inputs)) return false;
+  return spec.inputs.some((i) =>
+    typeof i === 'string'
+      ? test(i)
+      : readsColumn(isPickedInput(i) ? i.from : (i as DeriveSpec), test),
+  );
+}
+
+/** Whether any raw column `spec` reads, at any depth, starts with `prefix`. */
+export const readsPrefix = (spec: DeriveSpec, prefix: string): boolean =>
+  readsColumn(spec, (column) => column.startsWith(prefix));
+
 /** The two-input (pair) subset of {@link DeriveOp}. */
 export type PairOp = 'diff' | 'ratio' | 'logRatio';
 
@@ -610,8 +671,7 @@ export interface PairPart {
 /** Strip the compare rebind from an input's leaves — the inverse of the host's
  *  `underCompare`, used to name a leg independently of the role it reads. */
 function unCompare(input: DeriveInput): DeriveInput {
-  if (typeof input === 'string')
-    return input.startsWith(COMPARE_PREFIX) ? input.slice(COMPARE_PREFIX.length) : input;
+  if (typeof input === 'string') return stripOtherSymbol(input);
   if (isPickedInput(input))
     return { from: unCompare(input.from) as DeriveSpec, output: input.output };
   if (!isSpecLike(input)) return input; // pathological persisted node — leave it

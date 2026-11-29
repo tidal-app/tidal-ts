@@ -1,6 +1,8 @@
 import { assign, enqueueActions, setup } from 'xstate';
 import {
   COMPARE_PREFIX,
+  isPinnableSymbol,
+  stripOtherSymbol,
   hasPairOp,
   usesCompare,
   deriveId,
@@ -408,7 +410,10 @@ export type TerminalEvent =
       type: 'series.patch';
       id: string;
       patch: Partial<
-        Omit<SeriesConfig, 'axis' | 'axisGroup' | 'parentIds' | 'compareFn' | 'compareWith'>
+        Omit<
+          SeriesConfig,
+          'axis' | 'axisGroup' | 'parentIds' | 'compareFn' | 'compareWith' | 'compareOn'
+        >
       >;
     }
   | { type: 'series.toggleVisible'; id: string }
@@ -422,6 +427,11 @@ export type TerminalEvent =
    *  or `null` to make it automatic again. Refused for anything
    *  {@link compareWithAllowed} refuses. */
   | { type: 'series.setCompareWith'; id: string; with: CompareWith | null }
+  /** Lock a compare's other side to a symbol ({@link SeriesConfig.compareOn}),
+   *  or `null` to read the bar's comparison again. Refused for anything
+   *  {@link compareFnAllowed} refuses, and for a name {@link isPinnableSymbol}
+   *  refuses. */
+  | { type: 'series.setCompareOn'; id: string; symbol: string | null }
   /** The PAIR's own eye — hides both legs at once. Each leg keeps its own
    *  `visible`, so unhiding the pair restores what each leg was rather than
    *  switching everything on (Peter, 2026-08-18). */
@@ -1178,10 +1188,9 @@ export const columnUnits = (
   for (const part of BAR_PRICE_PARTS)
     if (!units.has(part)) units.set(part, units.get('close') ?? '');
   return (column: string): string =>
-    units.get(column) ??
-    (column.startsWith(COMPARE_PREFIX)
-      ? (units.get(column.slice(COMPARE_PREFIX.length)) ?? '')
-      : '');
+    // Another symbol's reading — the comparison's or a locked symbol's — is in
+    // the unit of the same column on the primary.
+    units.get(column) ?? units.get(stripOtherSymbol(column)) ?? '';
 };
 
 /** The bar columns that read in the same unit as the bar's `close`. */
@@ -1567,7 +1576,7 @@ export function dataColumnsAllowed(
 function coherentPatch(c: SeriesConfig, patch: Partial<SeriesConfig>): SeriesConfig {
   // `compareFn` is set only through `series.setCompareFn` and its guard; a
   // patch that names it (an untyped caller) is not let around that guard.
-  const { compareFn: _ignored, compareWith: _alsoIgnored, ...asked } = patch;
+  const { compareFn: _ignored, compareWith: _alsoIgnored, compareOn: _locked, ...asked } = patch;
   return keepCompareFnCoherent(drawablePatch(c, asked));
 }
 
@@ -1591,8 +1600,8 @@ function drawablePatch(c: SeriesConfig, patch: Partial<SeriesConfig>): SeriesCon
  * review). Everything else passes through unchanged.
  */
 function keepCompareFnCoherent(c: SeriesConfig): SeriesConfig {
-  if ((!c.compareFn && !c.compareWith) || compareFnAllowed(c)) return c;
-  const { compareFn: _drop, compareWith: _dropWith, ...rest } = c;
+  if ((!c.compareFn && !c.compareWith && !c.compareOn) || compareFnAllowed(c)) return c;
+  const { compareFn: _drop, compareWith: _dropWith, compareOn: _dropOn, ...rest } = c;
   return rest;
 }
 
@@ -2536,6 +2545,15 @@ export function canonRows(rows: readonly RowState[]): string {
                 ],
               ]
             : []),
+          // …and the symbol it is locked to: the one symbol a preset carries.
+          // After placeholders for whatever is absent before it.
+          ...(c.compareOn
+            ? [
+                ...(c.compareFn || c.compareWith ? [] : [null]),
+                ...(c.compareWith ? [] : [null]),
+                c.compareOn,
+              ]
+            : []),
         ]),
       ];
     }),
@@ -2733,6 +2751,17 @@ export const terminalMachine = setup({
       if (output !== undefined && (typeof output !== 'string' || output === '')) return false;
       const other = all.find((c) => c.id === event.with!.id);
       return !!other && compareWithAllowed(target, other, output);
+    },
+    canSetCompareOn: ({ context, event }) => {
+      if (event.type !== 'series.setCompareOn') return false;
+      const target = flatConfigs(context.rows).find((c) => c.id === event.id);
+      if (!target) return false;
+      if (event.symbol === null) return true;
+      return (
+        typeof event.symbol === 'string' &&
+        isPinnableSymbol(event.symbol) &&
+        compareFnAllowed(target)
+      );
     },
     canSetStudyParam: ({ context, event }) =>
       event.type === 'series.setStudyParam' &&
@@ -3285,6 +3314,24 @@ export const terminalMachine = setup({
         );
       },
     }),
+    setCompareOn: assign({
+      rows: ({ context, event }) => {
+        if (event.type !== 'series.setCompareOn') return context.rows;
+        return context.rows.map((r) =>
+          r.configs.some((c) => c.id === event.id)
+            ? {
+                ...r,
+                configs: r.configs.map((c) => {
+                  if (c.id !== event.id) return c;
+                  // Unlocked by REMOVING the key, as for the function.
+                  const { compareOn: _drop, ...rest } = c;
+                  return event.symbol ? { ...rest, compareOn: event.symbol } : rest;
+                }),
+              }
+            : r,
+        );
+      },
+    }),
     patchSeries: assign({
       rows: keepingCompareWithValid(({ context, event }) => {
         if (event.type !== 'series.patch') return context.rows;
@@ -3758,6 +3805,7 @@ export const terminalMachine = setup({
     'series.patch': { actions: 'patchSeries' },
     'series.setCompareFn': { guard: 'canSetCompareFn', actions: 'setCompareFn' },
     'series.setCompareWith': { guard: 'canSetCompareWith', actions: 'setCompareWith' },
+    'series.setCompareOn': { guard: 'canSetCompareOn', actions: 'setCompareOn' },
     'series.toggleVisible': { actions: 'toggleVisible' },
     'group.toggleVisible': { actions: 'toggleGroupVisible' },
     'group.remove': { actions: 'removeGroup' },

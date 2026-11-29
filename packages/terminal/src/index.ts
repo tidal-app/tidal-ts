@@ -19,6 +19,7 @@ export {
   useAddStudy,
   useSetCompareFn,
   useSetCompareWith,
+  useSetCompareOn,
   useSetStudyParam,
   useSetStudyOutput,
   useSetStudyInput,
