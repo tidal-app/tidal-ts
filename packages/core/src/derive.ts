@@ -1,4 +1,5 @@
 import type { Column, SeriesSchema, TimeSeries } from 'pond-ts';
+import { joinUnderPrefix } from './join.js';
 import {
   ADOPTED_STUDIES,
   BAND_OUTPUTS,
@@ -868,15 +869,27 @@ export interface DeriveNodeTiming {
  * recompute) is the follow-up where the engine's caching starts paying.
  */
 export function applyDerivedReport(
-  series: DerivedSeries,
+  input: DerivedSeries,
   specs: readonly DeriveSpec[],
   units?: Units,
   others?: Readonly<Record<string, DerivedSeries>>,
 ): { series: DerivedSeries; skipped: DeriveSkip[]; nodes: DeriveNodeTiming[] } {
+  let series = input;
   const prefixes = Object.keys(others ?? {}).filter(isOtherPrefix);
   if (prefixes.length > 0) {
     const joined = applyJoinedReport(series, specs, units, others!, prefixes);
     if (joined) return joined;
+    // Pond refused the join (a column kind it cannot carry, on either side) or
+    // its columns would not name back without colliding (a refold of a folded
+    // series). Join exactly instead, as before 0.27.0, so the other symbols
+    // still arrive; the fold below then skips what cannot fold.
+    for (const prefix of [...prefixes].sort()) {
+      try {
+        series = joinUnderPrefix(series, others![prefix]!, prefix);
+      } catch {
+        // Already carries that symbol's columns (a refold): read those.
+      }
+    }
   }
   if (specs.length === 0) return { series, skipped: [], nodes: [] };
   // NOT idempotent over an already-folded series: an output column that
@@ -989,9 +1002,10 @@ function safeId(spec: DeriveSpec): string {
  * schemes meet; it shrinks to the other symbols alone if pond leaves the
  * base's names unqualified (F-charts-45).
  *
- * `undefined` when pond refuses the binding (a source column of a kind a join
- * cannot carry): the caller then folds `series` alone, and whatever read the
- * other symbol skips as reading a column that is not there.
+ * `undefined` when pond refuses the binding (a column of a kind a join cannot
+ * carry, on the base as much as on another symbol) or when the columns would
+ * not name back without two colliding (refolding a folded series): the caller
+ * then joins exactly, as before, and folds that.
  */
 function applyJoinedReport(
   series: DerivedSeries,
@@ -1059,7 +1073,13 @@ function applyJoinedReport(
     return (s as unknown as { rename(m: Record<string, string>): DerivedSeries }).rename(mapping);
   };
 
-  if (specs.length === 0) return { series: named(graph.series), skipped: [], nodes: [] };
+  if (specs.length === 0) {
+    try {
+      return { series: named(graph.series), skipped: [], nodes: [] };
+    } catch {
+      return undefined;
+    }
+  }
   const result = run(graph, {
     plan: translated,
     select: translated.map((s) => ({ on: s })),
@@ -1081,7 +1101,13 @@ function applyJoinedReport(
     ms,
     inputs: inputs.map(fromPond),
   }));
-  return { series: named(result.series ?? graph.series), skipped: [...skipped.values()], nodes };
+  let out: DerivedSeries;
+  try {
+    out = named(result.series ?? graph.series);
+  } catch {
+    return undefined;
+  }
+  return { series: out, skipped: [...skipped.values()], nodes };
 }
 
 /** {@link applyDerivedReport} without the report — the fold most render paths

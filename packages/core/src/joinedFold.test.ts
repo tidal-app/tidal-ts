@@ -110,7 +110,50 @@ describe('applyDerivedReport with other symbols joined', () => {
     expect(names(out)).toEqual(['close']);
   });
 
-  it('falls back to the base alone when the join refuses a source', () => {
+  it('reads one output of a multi-output step through the join', () => {
+    const upper: DeriveSpec = {
+      op: 'sma',
+      inputs: [{ from: bandOfRatio, output: 'Upper' }],
+      params: { period: 2 },
+    };
+    const joined = applyDerived(base, [upper], undefined, { [COMPARE_PREFIX]: cmp });
+    // The id names the pick in Tidal's columns, and its values are the SMA of
+    // the band's upper line, folded on its own.
+    expect(names(joined)).toContain(deriveId(upper));
+    expect(deriveId(upper)).toContain('ratio(close+cmp_close;)');
+    const band = applyDerived(base, [bandOfRatio], undefined, { [COMPARE_PREFIX]: cmp });
+    const up = read(band, `${deriveId(bandOfRatio)}Upper`);
+    const got = read(joined, deriveId(upper));
+    expect(got[2]).toBeCloseTo((up[1]! + up[2]!) / 2, 12);
+    expect(got[3]).toBeCloseTo((up[2]! + up[3]!) / 2, 12);
+  });
+
+  it('a base the join refuses still gets the other symbols, joined exactly', () => {
+    // A boolean column on the BASE: pond checks every source.
+    const odd = new TimeSeries({
+      name: 'odd',
+      schema: [
+        { name: 'time', kind: 'time' },
+        { name: 'close', kind: 'number' },
+        { name: 'flag', kind: 'boolean' },
+      ] as const,
+      rows: [
+        [1 * MIN, 10, true],
+        [3 * MIN, 15, false],
+      ],
+    }) as unknown as S;
+    const out = applyDerived(odd, [ratio], undefined, { [COMPARE_PREFIX]: cmp });
+    expect(read(out, 'cmp_close')).toEqual([5, 6]);
+    expect(read(out, deriveId(ratio))).toEqual([2, 2.5]);
+  });
+
+  it('a refold whose columns would collide skips as it did before, never throws', () => {
+    const once = applyDerived(base, [ratio], undefined, { [COMPARE_PREFIX]: cmp });
+    const { skipped } = applyDerivedReport(once, [ratio], undefined, { [COMPARE_PREFIX]: cmp });
+    expect(skipped.map((s) => s.id)).toEqual([deriveId(ratio)]);
+  });
+
+  it('falls back to an exact join when the join refuses a source', () => {
     // A join carries number and string columns only.
     const odd = new TimeSeries({
       name: 'odd',
@@ -125,6 +168,7 @@ describe('applyDerivedReport with other symbols joined', () => {
       [COMPARE_PREFIX]: odd,
     });
     expect(names(series)).toContain(deriveId(sma));
+    expect(names(series)).toContain('cmp_flag');
     expect(skipped.map((s) => s.id)).toEqual([deriveId(ratio)]);
   });
 });

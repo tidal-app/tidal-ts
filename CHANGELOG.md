@@ -10,20 +10,23 @@ of each row, instead of an exact-time join of its own.
 - **Other symbols pair as of each row** (chart, core). The comparison and each
   locked symbol now take, for every row of the source, their latest row at or
   before it. Two symbols that print at different minutes now pair, where the
-  exact-time join left most intraday cells empty. **Behaviour change:** a row
-  the other symbol has no row for now carries its previous value instead of
-  being a gap, and a comparison keyed at another time of day (04:00 against
-  00:00) pairs each day with the comparison's day before, with nothing to show
-  it. Key both the same way (`SourceHold` says so).
+  exact-time join left most intraday cells empty. **Behaviour change:** once
+  the other symbol has printed, its latest row carries forward with no limit
+  on age. A row it has no row for (an outage, a holiday in its market, a
+  series that ends early) shows its previous value instead of a gap, and a
+  comparison keyed at another time of day (04:00 against 00:00) pairs each
+  day with the comparison's day before, with nothing to show it. Key both the
+  same way (`SourceHold` says so).
 - **`applyDerivedReport` / `applyDerived` take `others`** (core), the other
   symbols' series keyed by the prefix their columns carry (`COMPARE_PREFIX`,
   `pinnedPrefix(symbol)`); any other key is ignored. Columns, step ids, the
   node report and the skips come back in Tidal's names (`cmp_close`, not
   `c:close`), so nothing downstream changes. If the engine refuses the join (a
-  column kind it cannot carry), the fold runs on the source alone and the
-  specs that read the other symbol skip. A skip's `reason` text is pond's and
+  column kind it cannot carry, on the source as much as on the other symbol)
+  or its columns would not name back without colliding (a refold), the fold
+  joins exactly, as before 0.27.0. A skip's `reason` text is pond's and
   may name pond's column form (`p:close`).
-- `joinUnderPrefix` stays exported but the fold no longer uses it.
+- `joinUnderPrefix` stays exported; the fold uses it only in that fallback.
 
 ## 0.26.0 — 2026-11-29
 
