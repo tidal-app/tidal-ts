@@ -95,6 +95,7 @@ import {
   type SeriesStyle,
   type SeriesConfig,
   type CompareWith,
+  compareWithInput,
 } from '@tidal-ts/chart';
 import { axisForAdd, canAddUnit, type AxisMember } from './axisPolicy.js';
 
@@ -1608,7 +1609,7 @@ function keepCompareWithValid(rows: RowState[]): RowState[] {
   const holds = (c: SeriesConfig): boolean => {
     if (!c.compareWith) return true;
     const other = byId.get(c.compareWith.id);
-    return !!other && compareWithAllowed(c, other);
+    return !!other && compareWithAllowed(c, other, c.compareWith.output);
   };
   if (flatConfigs(rows).every(holds)) return rows;
   return rows.map((r) => ({
@@ -2415,21 +2416,20 @@ function comparableMetric(c: SeriesConfig): boolean {
  * Whether `other` can be wired by hand as `target`'s compare other side
  * ({@link SeriesConfig.compareWith}): the target must be able to carry a
  * compare at all ({@link compareFnAllowed}), and the other side must be a
- * different config with one line to read.
+ * different config with ONE line to read — its only line, or the one
+ * `output` names when it draws several ({@link compareWithInput}).
  */
-export function compareWithAllowed(target: SeriesConfig, other: SeriesConfig): boolean {
+export function compareWithAllowed(
+  target: SeriesConfig,
+  other: SeriesConfig,
+  output?: string,
+): boolean {
   if (!compareFnAllowed(target) || other.id === target.id) return false;
-  // The other side is ONE line, read from its own spec: the same refusals as
-  // a function's metric, except that a study is a fine other side (price
-  // against its own SMA).
+  // Read from its own spec: the same refusals as a function's metric, except
+  // that a study is a fine other side (price against its own SMA).
   if (other.group || other.column.startsWith(COMPARE_PREFIX)) return false;
-  if (other.style === 'band' || other.style === 'lines') return false;
-  if (other.fan && other.fan.length > 0) return false;
-  if (other.derive) {
-    if (hasPairOp(other.derive) || usesCompare(other.derive)) return false;
-    if (opIsMulti(other.derive.op) || opIsBand(other.derive.op)) return false;
-  }
-  return true;
+  if (other.derive && (hasPairOp(other.derive) || usesCompare(other.derive))) return false;
+  return compareWithInput(other, output) !== null;
 }
 
 /**
@@ -2529,7 +2529,11 @@ export function canonRows(rows: readonly RowState[]): string {
           ...(c.compareWith
             ? [
                 ...(c.compareFn ? [] : [null]),
-                [columnOf.get(c.compareWith.id) ?? null, c.compareWith.side],
+                [
+                  columnOf.get(c.compareWith.id) ?? null,
+                  c.compareWith.side,
+                  ...(c.compareWith.output ? [c.compareWith.output] : []),
+                ],
               ]
             : []),
         ]),
@@ -2724,8 +2728,10 @@ export const terminalMachine = setup({
       if (!target) return false;
       if (event.with === null) return true;
       if (event.with.side !== 'primary' && event.with.side !== 'comparison') return false;
+      const output = event.with.output;
+      if (output !== undefined && typeof output !== 'string') return false;
       const other = all.find((c) => c.id === event.with!.id);
-      return !!other && compareWithAllowed(target, other);
+      return !!other && compareWithAllowed(target, other, output);
     },
     canSetStudyParam: ({ context, event }) =>
       event.type === 'series.setStudyParam' &&
@@ -3269,9 +3275,9 @@ export const terminalMachine = setup({
                   if (c.id !== event.id) return c;
                   // Automatic again by REMOVING the key, as for the function.
                   const { compareWith: _drop, ...rest } = c;
-                  return event.with
-                    ? { ...rest, compareWith: { id: event.with.id, side: event.with.side } }
-                    : rest;
+                  if (!event.with) return rest;
+                  const { id, side, output } = event.with;
+                  return { ...rest, compareWith: { id, side, ...(output ? { output } : {}) } };
                 }),
               }
             : r,

@@ -227,7 +227,7 @@ import {
   usesCompare,
   withFanOutput,
 } from '@tidal-ts/core';
-import type { DeriveSpec, PairOp, SeriesWindow } from '@tidal-ts/core';
+import type { DeriveInput, DeriveSpec, PairOp, SeriesWindow } from '@tidal-ts/core';
 export type { DeriveSpec, SeriesWindow };
 
 // Candle-only sub-options, straight off `<Candlestick>`: the mark shape and what
@@ -456,6 +456,33 @@ export interface CompareWith {
   id: string;
   /** Read on the primary symbol, or on the comparison. */
   side: 'primary' | 'comparison';
+  /**
+   * Which of its lines, when the other config draws several — a Bollinger's
+   * `Upper`, one column of a data node drawing open and close, one output of
+   * a fanned study — by the name {@link configOutputs} gives it. Absent for a
+   * config with one line.
+   */
+  output?: string;
+}
+
+/**
+ * What a compare reads as its other side from `other` — the input a spec
+ * names it by ({@link CompareWith}): its spec or its raw column for one line;
+ * for one line of several, the column, the fanned spec or the PICKED output
+ * that is that line. `null` when `output` names none of its lines, or is
+ * missing for a config that draws several.
+ */
+export function compareWithInput(
+  other: Pick<SeriesConfig, 'column' | 'derive' | 'fan' | 'style'>,
+  output?: string,
+): DeriveInput | null {
+  const outs = configOutputs(other);
+  const several = outs.length > 1 || other.style === 'band' || other.style === 'lines';
+  if (output === undefined) return several ? null : (other.derive ?? other.column);
+  if (!several || !outs.some((o) => o.name === output)) return null;
+  if (other.fan && other.fan.length > 0)
+    return other.derive ? withFanOutput(other.derive, output) : output;
+  return other.derive ? { from: other.derive, output } : null;
 }
 
 /** The textures in display order. */

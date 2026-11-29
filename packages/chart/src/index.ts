@@ -84,6 +84,7 @@ export {
   type SeriesBinding,
   type SeriesConfig,
   type CompareWith,
+  compareWithInput,
   type SeriesAxis,
   type SeriesStyle,
   type SeriesWindow,
