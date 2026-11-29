@@ -2812,6 +2812,25 @@ describe('the output picker: which output a study reads (TDL-STUDYCHAIN step 2)'
     expect(all(ctx).find((c) => c.id === band.id)!.unit).toBe('$');
   });
 
+  it('a study of a LOCKED symbol can be retuned: its unit is the column’s (review on #50)', () => {
+    const spec = { op: 'sma', inputs: ['cmp_@SPY_close'], params: { period: 20 } };
+    const rows: RowState[] = [
+      {
+        id: 'top',
+        height: 0,
+        configs: [cfg(deriveId(spec), { derive: spec, unit: '$', source: 'price' })],
+      },
+    ];
+    const { actor, ctx, idOf } = start(rows);
+    const id = idOf(deriveId(spec));
+    expect(respecAllowed(ctx(), id, 'period', 30)).toBe(true);
+    actor.send({ type: 'series.setStudyParam', id, name: 'period', value: 30 });
+    const after = all(ctx).find((c) => c.id === id)!;
+    expect(after.derive!.params!.period).toBe(30);
+    // Recomputed from the column it reads, which is a price on another symbol.
+    expect(after.unit).toBe('$');
+  });
+
   it('a PAIR is not offered the picker, even with a picked band leg', () => {
     const { actor, ctx, idOf } = start();
     actor.send({ type: 'series.addStudy', targetId: idOf('close'), op: 'donchian', period: 20 });

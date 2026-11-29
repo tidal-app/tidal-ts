@@ -51,6 +51,7 @@ export {
   underPrefix,
   readsPrefix,
   readsColumn,
+  stripOtherSymbol,
   deriveId,
   deriveLineage,
   inputNames,

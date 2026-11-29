@@ -452,15 +452,17 @@ export interface SeriesConfig {
   /**
    * The symbol a compare's other side (inB) is **locked** to — `SPY` — in
    * place of the bar's comparison. Absent ⇒ inB reads the comparison, as
-   * before. Set on the ROOT of a chain, like {@link compareFn}: the automatic
-   * other side becomes the same chain on this symbol, and a wiring with
+   * before. Set on the ROOT of a chain, like {@link compareFn}. What it means,
+   * which the HOST builds at render time as it does the rest of a compare: the
+   * automatic other side is the same chain on this symbol, and a wiring with
    * `side: 'comparison'` reads the wired config on this symbol. A wiring with
    * `side: 'primary'` reads no other symbol, so the lock changes nothing there.
    *
    * Unlike the rest of a compare it never SLEEPS: it does not depend on the
-   * bar, so it draws with no comparison named. The host fetches the symbol and
-   * hands it to the fold as `SourceInput.pinned`; its columns are named under
-   * `pinnedPrefix(symbol)` (`cmp_@SPY_close`). Saved with the config and
+   * bar, so it draws with no comparison named. The host fetches the symbol,
+   * hands it to the fold as `SourceInput.pinned`, and rebinds the chain onto
+   * its columns with `underPrefix(input, pinnedPrefix(symbol))`
+   * (`cmp_@SPY_close`). Saved with the config and
    * carried by a preset, the one symbol a preset carries.
    */
   compareOn?: string;

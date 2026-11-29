@@ -16,13 +16,16 @@ the bar's comparison.
   the source reads it. A spec that reads only a locked symbol no longer pulls
   the bar's comparison onto the series. `foldKey` now changes with the raw
   compare columns, not only the sources that have one, so a raw leg on a new
-  locked symbol re-folds.
+  locked symbol re-folds. (Every key changes shape, so a host's memo re-folds
+  once on upgrade.)
 - **`pinnedPrefix(symbol)`**, **`isPinnableSymbol`**, **`underPrefix`**,
   **`readsPrefix`**, **`readsColumn`** (core): a locked symbol's columns are
   `cmp_@SPY_close`. They start with `cmp_` on purpose, so everything that
   treats another symbol's columns specially (dashing, the refusal to compare a
   compare) treats them the same. `underPrefix` moves an input's raw columns
-  onto a prefix and keeps a nested spec's shape.
+  onto a prefix and keeps a nested spec's shape. `stripOtherSymbol` takes off
+  either prefix, so a pair part reading a locked symbol is named by its base
+  (`iv21`, not `@SPY_iv21`) and the terminal finds its unit.
 - **`series.setCompareOn`** (terminal), with the hook `useSetCompareOn`:
   `null` unlocks. Refused where `compareFnAllowed` refuses and for a name
   `isPinnableSymbol` refuses; unlocking is always allowed. A patch cannot set

@@ -85,6 +85,21 @@ export const COMPARE_PREFIX = 'cmp_';
  */
 export const pinnedPrefix = (symbol: string): string => `${COMPARE_PREFIX}@${symbol}_`;
 
+/**
+ * A column with any other-symbol prefix taken off — the comparison's (`cmp_`)
+ * or a locked symbol's (`cmp_@SPY_`): `cmp_@SPY_iv21` and `cmp_iv21` both give
+ * `iv21`. The name to look up a label or a unit by, which does not depend on
+ * whose reading it is. A column with neither prefix comes back as it is.
+ */
+export function stripOtherSymbol(column: string): string {
+  if (!column.startsWith(COMPARE_PREFIX)) return column;
+  const rest = column.slice(COMPARE_PREFIX.length);
+  if (!rest.startsWith('@')) return rest;
+  // A pinnable symbol never holds `_`, so the first one ends the prefix.
+  const end = rest.indexOf('_');
+  return end > 1 ? rest.slice(end + 1) : rest;
+}
+
 /** Whether `symbol` can name a locked symbol's columns: letters, digits and
  *  `.` `-` `^` only — never `_`, which ends the prefix. */
 export const isPinnableSymbol = (symbol: string): boolean => /^[A-Za-z0-9.^-]{1,32}$/.test(symbol);
@@ -106,8 +121,10 @@ export function underPrefix(input: DeriveInput, prefix: string): DeriveInput {
 
 /** Whether any raw column `spec` reads, at any depth, passes `test`. */
 export function readsColumn(spec: DeriveSpec, test: (column: string) => boolean): boolean {
-  if (!isSpecLike(spec)) return false;
-  return (spec.inputs ?? []).some((i) =>
+  // `Array.isArray`: persisted state is untyped here, and a stored spec with a
+  // non-array `inputs` reads as "reads nothing", never a throw mid-fold.
+  if (!isSpecLike(spec) || !Array.isArray(spec.inputs)) return false;
+  return spec.inputs.some((i) =>
     typeof i === 'string'
       ? test(i)
       : readsColumn(isPickedInput(i) ? i.from : (i as DeriveSpec), test),
@@ -654,8 +671,7 @@ export interface PairPart {
 /** Strip the compare rebind from an input's leaves — the inverse of the host's
  *  `underCompare`, used to name a leg independently of the role it reads. */
 function unCompare(input: DeriveInput): DeriveInput {
-  if (typeof input === 'string')
-    return input.startsWith(COMPARE_PREFIX) ? input.slice(COMPARE_PREFIX.length) : input;
+  if (typeof input === 'string') return stripOtherSymbol(input);
   if (isPickedInput(input))
     return { from: unCompare(input.from) as DeriveSpec, output: input.output };
   if (!isSpecLike(input)) return input; // pathological persisted node — leave it

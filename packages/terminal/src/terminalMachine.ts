@@ -2,6 +2,7 @@ import { assign, enqueueActions, setup } from 'xstate';
 import {
   COMPARE_PREFIX,
   isPinnableSymbol,
+  stripOtherSymbol,
   hasPairOp,
   usesCompare,
   deriveId,
@@ -1187,10 +1188,9 @@ export const columnUnits = (
   for (const part of BAR_PRICE_PARTS)
     if (!units.has(part)) units.set(part, units.get('close') ?? '');
   return (column: string): string =>
-    units.get(column) ??
-    (column.startsWith(COMPARE_PREFIX)
-      ? (units.get(column.slice(COMPARE_PREFIX.length)) ?? '')
-      : '');
+    // Another symbol's reading — the comparison's or a locked symbol's — is in
+    // the unit of the same column on the primary.
+    units.get(column) ?? units.get(stripOtherSymbol(column)) ?? '';
 };
 
 /** The bar columns that read in the same unit as the bar's `close`. */

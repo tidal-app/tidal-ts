@@ -148,6 +148,27 @@ describe('a locked symbol (SourceInput.pinned)', () => {
     const cols = sourceFacts(out).columns.price!;
     expect(cols.has(deriveId(vsSpy))).toBe(true);
     expect(cols.has(deriveId(vsQqq))).toBe(true);
+    // Each reads its own symbol's values, not the other's.
+    const last = lastRow(out.price!)!;
+    expect(last['cmp_@SPY_close']).toBe(lastRow(spy)!.close);
+    expect(last['cmp_@QQQ_close']).toBe(lastRow(compare)!.close);
+    expect(last[deriveId(vsSpy)]).toBeCloseTo(last.close! / lastRow(spy)!.close!);
+  });
+
+  it('folds at the coarse grain and is held across the grid, like the comparison', () => {
+    const DAY = 86_400_000;
+    const grid = Array.from(
+      { length: 3 * vol.length },
+      (_, i) => (vol.keyColumn() as unknown as { begin: Float64Array }).begin[0]! + i * (DAY / 3),
+    );
+    const spyVol = generateVolSeries('SPY', { bars: 40 }) as unknown as ChartSeries;
+    const leg = cfg({ id: 's-1', column: 'cmp_@SPY_iv21', source: 'vol' });
+    const out = foldSources(
+      { vol: { series: vol, pinned: { SPY: spyVol }, hold: { grid, grainMs: DAY } } },
+      [leg],
+    ).vol!;
+    expect(out.length).toBe(grid.length);
+    expect(lastRow(out)!['cmp_@SPY_iv21']).toBe(lastRow(spyVol)!.iv21);
   });
 });
 

@@ -30,6 +30,7 @@ import {
   isPinnableSymbol,
   underPrefix,
   readsPrefix,
+  stripOtherSymbol,
   type DeriveSpec,
 } from './derive.js';
 import { ADOPTED_STUDIES } from './studyCatalog.js';
@@ -906,5 +907,20 @@ describe('locked symbols — pinnedPrefix / underPrefix / readsPrefix', () => {
     expect(readsPrefix({ op: 'ratio', inputs: ['close', 'cmp_close'] }, SPY)).toBe(false);
     // Persisted garbage is "reads nothing", never a throw.
     expect(readsPrefix({} as DeriveSpec, SPY)).toBe(false);
+  });
+});
+
+describe('stripOtherSymbol — naming a reading apart from whose it is', () => {
+  it('takes off the comparison prefix and a locked symbol prefix alike', () => {
+    expect(stripOtherSymbol('cmp_iv21')).toBe('iv21');
+    expect(stripOtherSymbol('cmp_@SPY_iv21')).toBe('iv21');
+    expect(stripOtherSymbol('cmp_@BRK.B_close')).toBe('close');
+    expect(stripOtherSymbol('iv21')).toBe('iv21');
+  });
+
+  it('names a spread against a locked symbol by its base (review on #50)', () => {
+    const part = readPart({ op: 'sma', inputs: ['cmp_@SPY_iv21'], params: { period: 5 } })!;
+    expect(part.base).toBe('iv21');
+    expect(part.entity).toBe('compare');
   });
 });
