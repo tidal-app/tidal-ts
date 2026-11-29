@@ -1595,21 +1595,37 @@ function keepCompareFnCoherent(c: SeriesConfig): SeriesConfig {
   return rest;
 }
 
-/** Rows with every hand-wired compare that names a config no longer in them
- *  made automatic again — run after anything removes configs, so a saved
- *  config never points at nothing. */
-function dropDanglingCompareWith(rows: RowState[]): RowState[] {
-  const ids = new Set(flatConfigs(rows).map((c) => c.id));
-  if (flatConfigs(rows).every((c) => !c.compareWith || ids.has(c.compareWith.id))) return rows;
+/**
+ * Rows with every hand-wired compare that no longer holds made automatic
+ * again: the config it names is gone, or has stopped being one line to read
+ * ({@link compareWithAllowed}) — pulled into a pair as a leg, given several
+ * columns, a band or a fan. Run after every edit that can change either side,
+ * so a saved config never carries a wiring the guard would refuse (PR #48
+ * review). Returns `rows` itself when nothing changes.
+ */
+function keepCompareWithValid(rows: RowState[]): RowState[] {
+  const byId = new Map(flatConfigs(rows).map((c) => [c.id, c] as const));
+  const holds = (c: SeriesConfig): boolean => {
+    if (!c.compareWith) return true;
+    const other = byId.get(c.compareWith.id);
+    return !!other && compareWithAllowed(c, other);
+  };
+  if (flatConfigs(rows).every(holds)) return rows;
   return rows.map((r) => ({
     ...r,
     configs: r.configs.map((c) => {
-      if (!c.compareWith || ids.has(c.compareWith.id)) return c;
+      if (holds(c)) return c;
       const { compareWith: _drop, ...rest } = c;
       return rest;
     }),
   }));
 }
+
+/** A rows assigner whose result passes through {@link keepCompareWithValid}. */
+const keepingCompareWithValid =
+  <A>(fn: (args: A) => RowState[]) =>
+  (args: A): RowState[] =>
+    keepCompareWithValid(fn(args));
 
 /** Bar price columns in the bar's own order. */
 const barOrder = (columns: readonly string[]): string[] =>
@@ -2822,7 +2838,7 @@ export const terminalMachine = setup({
       },
     }),
     addPair: assign({
-      rows: ({ context, event }) => {
+      rows: keepingCompareWithValid(({ context, event }) => {
         if (event.type !== 'series.addPair') return context.rows;
         const a = resolveLeg(context, event.a.metricId);
         const b = resolveLeg(context, event.b.metricId);
@@ -2885,7 +2901,7 @@ export const terminalMachine = setup({
         return context.rows.map((r) =>
           r.id === row.id ? { ...r, configs: [cfg, ...r.configs] } : r,
         );
-      },
+      }),
       // Expand the new node so its controls open for tuning — the spread, or
       // (unjoined) whichever leg took the group's first minted id. Nothing to
       // expand when BOTH legs were adopted: no config was created.
@@ -2910,15 +2926,15 @@ export const terminalMachine = setup({
     // expansion, ink, axis membership and range pins all survive (they used to
     // be destroyed, and the dependents deleted outright).
     setStudyOutput: assign({
-      rows: ({ context, event }) => {
+      rows: keepingCompareWithValid(({ context, event }) => {
         if (event.type !== 'series.setStudyOutput') return context.rows;
         const target = flatConfigs(context.rows).find((c) => c.id === event.id);
         if (!target?.derive) return context.rows;
         return applyRespec(context, event.id, respecOutput(target, event.output));
-      },
+      }),
     }),
     setStudyInput: assign({
-      rows: ({ context, event }) => {
+      rows: keepingCompareWithValid(({ context, event }) => {
         if (event.type !== 'series.setStudyInput') return context.rows;
         const configs = flatConfigs(context.rows);
         const target = configs.find((c) => c.id === event.id);
@@ -2950,10 +2966,10 @@ export const terminalMachine = setup({
             return { ...c, parentIds };
           }),
         }));
-      },
+      }),
     }),
     setDataColumns: assign({
-      rows: ({ context, event }) => {
+      rows: keepingCompareWithValid(({ context, event }) => {
         if (event.type !== 'series.setDataColumns') return context.rows;
         const configs = flatConfigs(context.rows);
         const node = configs.find((c) => c.id === event.id);
@@ -2988,10 +3004,10 @@ export const terminalMachine = setup({
             return { ...c, parentIds };
           }),
         }));
-      },
+      }),
     }),
     setStudyOutputs: assign({
-      rows: ({ context, event }) => {
+      rows: keepingCompareWithValid(({ context, event }) => {
         if (event.type !== 'series.setStudyOutputs') return context.rows;
         const study = flatConfigs(context.rows).find((c) => c.id === event.id);
         if (!study) return context.rows;
@@ -3007,15 +3023,15 @@ export const terminalMachine = setup({
             c.id === event.id ? { ...c, fan: next.fan, style: next.style } : c,
           ),
         }));
-      },
+      }),
     }),
     setStudyParam: assign({
-      rows: ({ context, event }) => {
+      rows: keepingCompareWithValid(({ context, event }) => {
         if (event.type !== 'series.setStudyParam') return context.rows;
         const target = flatConfigs(context.rows).find((c) => c.id === event.id);
         if (!target?.derive) return context.rows;
         return applyRespec(context, event.id, respecParam(target, event.name, event.value));
-      },
+      }),
     }),
     addSeries: assign({
       rows: ({ context, event }) => {
@@ -3065,7 +3081,7 @@ export const terminalMachine = setup({
       },
     }),
     removeGroup: assign({
-      rows: ({ context, event }) => {
+      rows: keepingCompareWithValid(({ context, event }) => {
         if (event.type !== 'group.remove') return context.rows;
         const doomed = groupDoomed(context.rows, event.groupId);
         const mapped = context.rows.map((r) => ({
@@ -3073,7 +3089,7 @@ export const terminalMachine = setup({
           configs: r.configs.filter((c) => !doomed.has(c.id)),
         }));
         return pruneEmptied(context.rows, mapped);
-      },
+      }),
       // The same invariant `removeSeries` states: neither pointer may point at a
       // removed series. Sibling assigners read the PRE-update context, so both
       // recompute the doomed set rather than reading the new rows (PR #149
@@ -3136,7 +3152,7 @@ export const terminalMachine = setup({
       },
     }),
     removeSeries: assign({
-      rows: ({ context, event }) => {
+      rows: keepingCompareWithValid(({ context, event }) => {
         if (event.type !== 'series.remove') return context.rows;
         // Cascade to dependent studies so a nested study can't strand invisible +
         // unremovable when its source study is removed.
@@ -3157,8 +3173,8 @@ export const terminalMachine = setup({
         }));
         // Not only the host row: an oscillator on its own row is in the
         // cascade, and its row must not stay behind as an empty pane.
-        return dropDanglingCompareWith(pruneEmptied(context.rows, mapped));
-      },
+        return pruneEmptied(context.rows, mapped);
+      }),
       // Neither pointer may point at a removed series (or a cascaded dependent).
       selected: ({ context, event }) =>
         event.type === 'series.remove' &&
@@ -3177,7 +3193,7 @@ export const terminalMachine = setup({
     // (a drag's absolute drop). Both splice-move within the series' own row; the
     // list is front→back, so index 0 is topmost on the canvas.
     orderSeries: assign({
-      rows: ({ context, event }) => {
+      rows: keepingCompareWithValid(({ context, event }) => {
         if (event.type !== 'series.order' && event.type !== 'series.reindex') return context.rows;
         return context.rows.map((r) => {
           if (!r.configs.some((c) => c.id === event.id)) return r;
@@ -3194,14 +3210,14 @@ export const terminalMachine = setup({
               : Math.max(0, Math.min(event.index, blocks.length - 1));
           return to === i ? r : { ...r, configs: reindex(blocks, i, to).flat() };
         });
-      },
+      }),
     }),
     // Cross-row move: the series leaves its row (pruned if that empties it, as
     // with remove) and lands at the FRONT of the target row, on an axis its unit
     // can take there (the guard already proved one exists). Studies layered on it
     // travel with it, so a study can't strand on a row without its source.
     moveSeriesToRow: assign({
-      rows: ({ context, event }) => {
+      rows: keepingCompareWithValid(({ context, event }) => {
         if (event.type !== 'series.moveToRow') return context.rows;
         const from = context.rows.find((r) => r.configs.some((c) => c.id === event.id));
         const to = context.rows.find((r) => r.id === event.rowId);
@@ -3221,7 +3237,7 @@ export const terminalMachine = setup({
         });
         // An emptied source row goes away; the remainder row is kept.
         return pruneEmptied(context.rows, mapped);
-      },
+      }),
     }),
     setCompareFn: assign({
       rows: ({ context, event }) => {
@@ -3263,7 +3279,7 @@ export const terminalMachine = setup({
       },
     }),
     patchSeries: assign({
-      rows: ({ context, event }) => {
+      rows: keepingCompareWithValid(({ context, event }) => {
         if (event.type !== 'series.patch') return context.rows;
         // A study's colour is its parent's until the user says otherwise
         // (Peter, 2026-10-11): recolouring a series recolours every study built
@@ -3305,7 +3321,7 @@ export const terminalMachine = setup({
                 : c,
           ),
         }));
-      },
+      }),
     }),
     toggleVisible: assign({
       rows: ({ context, event }) => {
@@ -3648,7 +3664,7 @@ export const terminalMachine = setup({
     removeRow: assign({
       // Removing a row is removing each of its series (`rowDoomed`), so a
       // study of one of its STUDIES goes too, on whatever row it sits.
-      rows: ({ context, event }) => {
+      rows: keepingCompareWithValid(({ context, event }) => {
         if (event.type !== 'row.remove' || context.rows.length <= 1) return context.rows;
         const doomed = rowDoomed(context.rows, event.id);
         const after = context.rows
@@ -3656,8 +3672,8 @@ export const terminalMachine = setup({
           .map((r) => ({ ...r, configs: r.configs.filter((c) => !doomed.has(c.id)) }));
         // Removing the remainder row would leave the stack with none, so the
         // first survivor takes over as the one that absorbs slack.
-        return dropDanglingCompareWith(pruneEmptied(context.rows, after));
-      },
+        return pruneEmptied(context.rows, after);
+      }),
       // Removing a row drops its series for good, so a pointer into it can't return
       // (unlike a ticker switch) — clear both (mirrors removeSeries).
       selected: ({ context, event }) => {

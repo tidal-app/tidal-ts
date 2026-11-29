@@ -3875,6 +3875,41 @@ describe('a hand-wired compare (series.setCompareWith)', () => {
     actor.send({ type: 'series.remove', id: px });
     expect('compareWith' in find(ctx, 'iv21')).toBe(false);
   });
+
+  // PR #48 review: the other side can stop being one line after it is wired.
+  it('goes back to automatic when its other side joins a pair as a leg', () => {
+    const { actor, ctx, idOf, leg } = start();
+    const px = idOf('close');
+    const iv = idOf('iv21');
+    actor.send({ type: 'series.setCompareWith', id: px, with: { id: iv, side: 'primary' } });
+    expect(find(ctx, 'close').compareWith).toEqual({ id: iv, side: 'primary' });
+    actor.send({
+      type: 'series.addPair',
+      a: { metricId: leg('iv63') },
+      b: { metricId: leg('iv21') },
+      op: 'none',
+    });
+    expect(find(ctx, 'iv21').group).toBeDefined();
+    expect('compareWith' in find(ctx, 'close')).toBe(false);
+    // …so removing the pair leaves nothing pointing at the removed leg.
+    actor.send({ type: 'group.remove', groupId: find(ctx, 'iv21').group!.id });
+    expect('compareWith' in find(ctx, 'close')).toBe(false);
+  });
+
+  it('goes back to automatic when its other side starts drawing several columns', () => {
+    const { actor, ctx, idOf } = start();
+    const px = idOf('close');
+    actor.send({
+      type: 'series.setCompareWith',
+      id: idOf('iv21'),
+      with: { id: px, side: 'primary' },
+    });
+    actor.send({ type: 'series.setDataColumns', id: px, columns: ['low'] });
+    // Still one line: the wiring holds.
+    expect(find(ctx, 'iv21').compareWith).toEqual({ id: px, side: 'primary' });
+    actor.send({ type: 'series.setDataColumns', id: px, columns: ['open', 'close'] });
+    expect('compareWith' in find(ctx, 'iv21')).toBe(false);
+  });
 });
 
 describe('a compare function on a metric (series.setCompareFn)', () => {

@@ -439,7 +439,13 @@ export interface SeriesConfig {
    * Saved with the config, and kept when the comparison goes away: like the
    * function, it sleeps until there is a comparison again. The host does the
    * wiring at render time and treats an `id` that no longer exists as
-   * automatic.
+   * automatic. The terminal machine drops a wiring as soon as the other side
+   * is removed or stops being one line to read (joins a pair, draws several
+   * columns, takes a fan).
+   *
+   * The other side is read as its own PLAIN output, never its compare — so
+   * two metrics wired to each other, or a metric wired to its own study, form
+   * no cycle.
    */
   compareWith?: CompareWith;
 }

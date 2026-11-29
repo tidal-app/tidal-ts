@@ -18,7 +18,9 @@ A compare's other side can be wired by hand.
   again. Refused on a study, on itself, and for an other side with no single
   line to read. A study is a fine other side (price against its own SMA). A
   patch cannot set it.
-- Removing the config a compare is wired to makes that compare automatic again.
+- A compare goes back to automatic when the config it is wired to is removed
+  (by itself, with its pair or with its row) or stops being one line to read
+  (it joins a pair as a leg, draws several columns, or takes a fan).
 - Preset identity includes the wiring, by what the other side draws (its
   column) and its side, not by its minted id. A config with no wiring hashes
   exactly as before.
