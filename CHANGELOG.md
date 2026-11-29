@@ -2,6 +2,29 @@
 
 All packages release together on one version.
 
+## 0.27.0 — 2026-11-29
+
+The fold joins other symbols' series with `@pond-ts/process`'s join node, as
+of each row, instead of an exact-time join of its own.
+
+- **Other symbols pair as of each row** (chart, core). The comparison and each
+  locked symbol now take, for every row of the source, their latest row at or
+  before it. Two symbols that print at different minutes now pair, where the
+  exact-time join left most intraday cells empty. **Behaviour change:** a row
+  the other symbol has no row for now carries its previous value instead of
+  being a gap, and a comparison keyed at another time of day (04:00 against
+  00:00) pairs each day with the comparison's day before, with nothing to show
+  it. Key both the same way (`SourceHold` says so).
+- **`applyDerivedReport` / `applyDerived` take `others`** (core), the other
+  symbols' series keyed by the prefix their columns carry (`COMPARE_PREFIX`,
+  `pinnedPrefix(symbol)`); any other key is ignored. Columns, step ids, the
+  node report and the skips come back in Tidal's names (`cmp_close`, not
+  `c:close`), so nothing downstream changes. If the engine refuses the join (a
+  column kind it cannot carry), the fold runs on the source alone and the
+  specs that read the other symbol skip. A skip's `reason` text is pond's and
+  may name pond's column form (`p:close`).
+- `joinUnderPrefix` stays exported but the fold no longer uses it.
+
 ## 0.26.0 — 2026-11-29
 
 A compare's other side can be locked to a symbol (`SPY`) instead of reading
