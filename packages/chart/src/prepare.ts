@@ -3,7 +3,6 @@ import {
   COMPARE_PREFIX,
   holdAcrossGrid,
   isPinnableSymbol,
-  joinUnderPrefix,
   pinnedPrefix,
   readsColumn,
   readsPrefix,
@@ -21,8 +20,9 @@ import { finiteColumns, lastRow } from './seriesFacts.js';
  *
  * Three moves, in order:
  *
- * 1. {@link foldSources} — join the comparison series under the compare prefix
- *    where a config asks for it, then fold every study spec onto its source so
+ * 1. {@link foldSources} — join the other symbols' series (the comparison, a
+ *    locked symbol) where a config asks for them, then fold every study spec
+ *    onto its source so
  *    the derived columns exist before the chart reads them. A source coarser
  *    than the axis is folded at its own grain and then held across the axis
  *    ({@link SourceHold}).
@@ -72,10 +72,13 @@ export interface SourceInput {
  * - **A restated row wins before anything reads it.** Rows sharing a key are
  *   reduced to the last one before the join and the studies, so a study never
  *   counts a restatement as an extra bar.
- * - **The comparison joins on the coarse keys**, exactly as it does unheld: a
- *   day the source has no row for is a gap in the comparison too, and a
- *   comparison keyed at another time of day (04:00 against 00:00) matches
- *   nothing. Pass both at the same grain, keyed the same way.
+ * - **The comparison joins on the coarse keys**, exactly as it does unheld:
+ *   each source row takes the comparison's latest row at or before it, so a
+ *   day the comparison has no row for carries its previous day. That is also
+ *   why both must be keyed the same way: a comparison keyed at another time of
+ *   day (04:00 against 00:00) would pair every day with the comparison's day
+ *   BEFORE, with nothing to show it. Pass both at the same grain, keyed the
+ *   same way.
  * - **Warm-up comes from the coarse rows.** A 20-day study needs 20 coarse
  *   rows before the grid starts; rows before the grid cost nothing in the
  *   result. Pass the source with the look-back its longest study needs.
@@ -192,8 +195,9 @@ export function foldKey(configs: readonly SeriesConfig[]): string {
 }
 
 /**
- * The fold: each source, joined with its comparison under the compare prefix
- * when any config on it asks (a compare-bound spec, or a raw compare leg), then
+ * The fold: each source, joined with the other symbols' series it reads (its
+ * comparison under the compare prefix when a compare-bound spec or a raw
+ * compare leg asks, each locked symbol under its own), as of each row, then
  * every study spec on it applied so the derived columns exist, then, for a
  * source with a {@link SourceHold}, held across the axis. A spec whose
  * inputs are missing is skipped by the engine and simply yields no column — the
@@ -243,30 +247,28 @@ export function foldSourcesReport(
     // A coarse source is folded before it is held, so a restated row has to go
     // first, or the join pairs it with nothing and a study counts it as a bar
     // (the hold alone would only pick the later row after both had happened).
-    let series = input.hold ? lastPerKey(input.series) : input.series;
-    const compare = input.hold && input.compare ? lastPerKey(input.compare) : input.compare;
-    // A compare-bound leg needs the compare entity's columns on the PRIMARY
-    // series before the fold — a left exact-key join, every conflicting column
-    // prefixed. Only when asked and the compare series exists; otherwise the
-    // fold's own skip leaves the spread as a gap (compare off ⇒ not drawn).
-    // Rename-then-join lives in core (`joinUnderPrefix`; F-charts-14 for why
-    // not the library's `onConflict: 'prefix'`).
-    if (compare && (rawCompare.has(key) || mine.some(specReadsComparison)))
-      series = joinUnderPrefix(series, compare);
-    // Each locked symbol the same way, under its own prefix, and only when a
-    // config reads that prefix: a symbol the host still holds but nothing
-    // reads any more costs no join.
+    const series = input.hold ? lastPerKey(input.series) : input.series;
+    // The other symbols' series this source's configs read, keyed by the
+    // prefix their columns carry, for the engine's as-of join (core's
+    // `applyDerivedReport`). Each only when asked: the comparison when a
+    // compare-bound spec or a raw compare leg reads it (otherwise the fold's
+    // own skip leaves the spread as a gap — compare off ⇒ not drawn), a locked
+    // symbol when a config reads its prefix, so a symbol the host still holds
+    // but nothing reads any more costs no join. The as-of join takes the latest
+    // row at or before each of this source's rows, so a restated row on the
+    // other side resolves to its last version with no `lastPerKey` of its own.
+    const others: Record<string, ChartSeries> = {};
+    if (input.compare && (rawCompare.has(key) || mine.some(specReadsComparison)))
+      others[COMPARE_PREFIX] = input.compare;
     for (const symbol of Object.keys(input.pinned ?? {}).sort()) {
       if (!isPinnableSymbol(symbol)) continue;
       const prefix = pinnedPrefix(symbol);
       const asked =
         (rawColumns[key] ?? []).some((col) => col.startsWith(prefix)) ||
         mine.some((spec) => readsPrefix(spec, prefix));
-      if (!asked) continue;
-      const other = input.pinned![symbol]!;
-      series = joinUnderPrefix(series, input.hold ? lastPerKey(other) : other, prefix);
+      if (asked) others[prefix] = input.pinned![symbol]!;
     }
-    const folded = applyDerivedReport(series, mine);
+    const folded = applyDerivedReport(series, mine, undefined, others);
     const out = input.hold
       ? holdAcrossGrid(folded.series, input.hold.grid, input.hold.grainMs)
       : folded.series;

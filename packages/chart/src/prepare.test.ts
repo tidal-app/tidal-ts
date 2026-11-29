@@ -328,13 +328,13 @@ describe('a coarse source folds at its own grain, then holds across the axis', (
     expect(read(heldFirst, deriveId(sma20))[grid.length - 1]).toBe(79);
   });
 
-  it('the comparison columns survive the hold, and a missing day stays a gap', () => {
+  it('the comparison columns survive the hold, and a missing day carries the day before', () => {
     const cmp = read(out, 'cmp_iv21');
     const own = read(out, 'iv21');
     for (let i = 0; i < grid.length; i += 1) {
       expect(own[i]).toBe(50 + dayOf(i));
-      if (dayOf(i) === 12) expect(Number.isNaN(cmp[i])).toBe(true);
-      else expect(cmp[i]).toBe(30 + dayOf(i));
+      // The join is as of each row: day 12 takes the comparison's day 11.
+      expect(cmp[i]).toBe(30 + (dayOf(i) === 12 ? 11 : dayOf(i)));
     }
     expect(carries(sourceFacts({ vol: out }), mirror)).toBe(true);
   });
@@ -378,7 +378,10 @@ describe('a coarse source folds at its own grain, then holds across the axis', (
     // A day the source lacks is a gap in the comparison too.
     const missing = four('vol', [0, 2, 3], [1, 3, 4]);
     expect(read(edge(missing, cmp4), 'cmp_iv21')).toEqual([10, NaN, 30, 40]);
-    // A comparison keyed at another time of day matches nothing.
+    // A comparison keyed at another time of day pairs each day with the
+    // comparison's day BEFORE (04:00 is after 00:00), and nothing shows it:
+    // why a host must key both the same way (`SourceHold`). A tolerance on the
+    // as-of join would turn this back into a gap (CHARTS_FRICTION F-charts-47).
     const at4 = TimeSeries.fromColumns({
       name: 'cmp',
       schema: [
@@ -392,9 +395,9 @@ describe('a coarse source folds at its own grain, then holds across the axis', (
     }) as unknown as ChartSeries;
     expect(read(edge(four('vol', [0, 1, 2, 3], [1, 2, 3, 4]), at4), 'cmp_iv21')).toEqual([
       NaN,
-      NaN,
-      NaN,
-      NaN,
+      1,
+      2,
+      3,
     ]);
   });
 

@@ -1,4 +1,5 @@
 import type { Column, SeriesSchema, TimeSeries } from 'pond-ts';
+import { joinUnderPrefix } from './join.js';
 import {
   ADOPTED_STUDIES,
   BAND_OUTPUTS,
@@ -68,9 +69,10 @@ export type DeriveOp = TidalOp | (string & {});
  * comparison ticker's series onto the primary (role-bound pair legs,
  * TDL-PAIR stage 1): `cmp_iv21` is "the compare ticker's iv21". A ROLE, not
  * an identity — the column keeps its name when the compare ticker changes,
- * so a spread's id (and the user's overrides on it) survive the swap. This
- * is the consumer-side stand-in for per-input source qualification
- * (PND-PROCJOIN — position 5 on pond#543).
+ * so a spread's id (and the user's overrides on it) survive the swap. The
+ * fold joins the comparison with pond's join node, whose own name for these
+ * columns is `c:iv21`; {@link applyDerivedReport} turns them back into this
+ * prefix, so the rest of Tidal never sees pond's form.
  */
 export const COMPARE_PREFIX = 'cmp_';
 
@@ -853,16 +855,42 @@ export interface DeriveNodeTiming {
  * and `skipped` are pure + deterministic (memo-friendly); the `ms` in `nodes`
  * is wall-clock.
  *
+ * **Other symbols' series** (`others`) are joined on by `@pond-ts/process`'s
+ * join node, as of each of `series`' rows: for every row the latest row of the
+ * other series at or before it, so two symbols that print at different minutes
+ * still pair (an exact-time join left those cells empty). Each is keyed by the
+ * column prefix its columns carry here — {@link COMPARE_PREFIX} for the bar's
+ * comparison, {@link pinnedPrefix} for a locked symbol — and comes out under
+ * it: `cmp_close`, `cmp_@SPY_close`. A key that is neither is ignored.
+ *
  * Deliberately a **cold bind per fold** for now — same cost shape as the local
  * fold it replaced, kept simple while semantics settle. The warm long-lived
  * graph (a `Host` keyed by source, `setSourceFrom` on live appends, ranged
  * recompute) is the follow-up where the engine's caching starts paying.
  */
 export function applyDerivedReport(
-  series: DerivedSeries,
+  input: DerivedSeries,
   specs: readonly DeriveSpec[],
   units?: Units,
+  others?: Readonly<Record<string, DerivedSeries>>,
 ): { series: DerivedSeries; skipped: DeriveSkip[]; nodes: DeriveNodeTiming[] } {
+  let series = input;
+  const prefixes = Object.keys(others ?? {}).filter(isOtherPrefix);
+  if (prefixes.length > 0) {
+    const joined = applyJoinedReport(series, specs, units, others!, prefixes);
+    if (joined) return joined;
+    // Pond refused the join (a column kind it cannot carry, on either side) or
+    // its columns would not name back without colliding (a refold of a folded
+    // series). Join exactly instead, as before 0.27.0, so the other symbols
+    // still arrive; the fold below then skips what cannot fold.
+    for (const prefix of [...prefixes].sort()) {
+      try {
+        series = joinUnderPrefix(series, others![prefix]!, prefix);
+      } catch {
+        // Already carries that symbol's columns (a refold): read those.
+      }
+    }
+  }
   if (specs.length === 0) return { series, skipped: [], nodes: [] };
   // NOT idempotent over an already-folded series: an output column that
   // already exists collides at assembly, that spec skips, and any spec
@@ -908,6 +936,180 @@ export function applyDerivedReport(
   return { series: result.series ?? series, skipped: [...skipped.values()], nodes };
 }
 
+/** Whether `prefix` names another symbol's columns: the comparison's, or a
+ *  locked symbol's with a symbol {@link isPinnableSymbol} accepts. */
+const isOtherPrefix = (prefix: string): boolean =>
+  prefix === COMPARE_PREFIX ||
+  (prefix.startsWith(PINNED_START) &&
+    prefix.endsWith('_') &&
+    isPinnableSymbol(prefix.slice(PINNED_START.length, -1)));
+
+/** The start every locked symbol's prefix shares (`cmp_@`). */
+const PINNED_START = `${COMPARE_PREFIX}@`;
+
+/** The join's key for this symbol's own series. Pond names a joined column
+ *  `<key>:<column>`, this one included (CHARTS_FRICTION F-charts-45). */
+const BASE_KEY = 'p';
+
+/** The join's key for another symbol's prefix: `c` for the comparison,
+ *  `@SPY` for a locked symbol. Neither can be {@link BASE_KEY} or hold `:`. */
+const keyOfPrefix = (prefix: string): string =>
+  prefix === COMPARE_PREFIX ? 'c' : prefix.slice(COMPARE_PREFIX.length, -1);
+
+/** Rewrite every raw column leaf of a spec, at any depth. A shape that is not
+ *  a spec (untyped persisted state) passes through untouched, for the engine
+ *  to skip and report as it would have. */
+function mapLeaves(input: DeriveInput, leaf: (column: string) => string): DeriveInput {
+  if (typeof input === 'string') return leaf(input);
+  if (isPickedInput(input))
+    return { from: mapLeaves(input.from, leaf) as DeriveSpec, output: input.output };
+  if (!isSpecLike(input) || !Array.isArray(input.inputs)) return input;
+  return { ...input, inputs: input.inputs.map((i) => mapLeaves(i, leaf)) };
+}
+
+/** Every spec in `spec`, nested ones included, outermost first. */
+function specsWithin(spec: DeriveSpec, out: DeriveSpec[] = []): DeriveSpec[] {
+  if (!isSpecLike(spec)) return out;
+  out.push(spec);
+  if (!Array.isArray(spec.inputs)) return out;
+  for (const i of spec.inputs) {
+    if (typeof i === 'string') continue;
+    specsWithin(isPickedInput(i) ? i.from : (i as DeriveSpec), out);
+  }
+  return out;
+}
+
+/** `deriveId`, never throwing — the BELT in {@link applyDerivedReport}. */
+function safeId(spec: DeriveSpec): string {
+  try {
+    return deriveId(spec);
+  } catch {
+    return `${BROKEN_ID_PREFIX}${JSON.stringify(spec) ?? 'unnameable'}`;
+  }
+}
+
+/**
+ * {@link applyDerivedReport} over a joined binding: `series` and the other
+ * symbols' series behind one as-of join node, `series` the base.
+ *
+ * Pond qualifies every joined column with its source's key, the base's too
+ * (`p:close`, `c:close`), and a spec id names the columns it reads, so the
+ * fold works in pond's names and hands back Tidal's: going in, every raw
+ * leaf is rewritten (`close` → `p:close`, `cmp_close` → `c:close`,
+ * `cmp_@SPY_close` → `@SPY:close`); coming out, the columns, the node report
+ * and the skips are named back, so a caller sees exactly the columns and ids
+ * a single-series fold would give. This is the one place the two naming
+ * schemes meet; it shrinks to the other symbols alone if pond leaves the
+ * base's names unqualified (F-charts-45).
+ *
+ * `undefined` when pond refuses the binding (a column of a kind a join cannot
+ * carry, on the base as much as on another symbol) or when the columns would
+ * not name back without two colliding (refolding a folded series): the caller
+ * then joins exactly, as before, and folds that.
+ */
+function applyJoinedReport(
+  series: DerivedSeries,
+  specs: readonly DeriveSpec[],
+  units: Units | undefined,
+  others: Readonly<Record<string, DerivedSeries>>,
+  prefixes: readonly string[],
+): { series: DerivedSeries; skipped: DeriveSkip[]; nodes: DeriveNodeTiming[] } | undefined {
+  // Longest first, so `cmp_@SPY_close` is SPY's even with the comparison
+  // joined too. A leaf under no joined prefix is the base's — a comparison
+  // column with no comparison joined then names a column that is not there,
+  // and skips, as it did before.
+  const byLength = [...prefixes].sort((a, b) => b.length - a.length);
+  const toPond = (column: string): string => {
+    const prefix = byLength.find((p) => column.startsWith(p));
+    return prefix
+      ? `${keyOfPrefix(prefix)}:${column.slice(prefix.length)}`
+      : `${BASE_KEY}:${column}`;
+  };
+  const back = new Map<string, string>([[BASE_KEY, '']]);
+  for (const prefix of prefixes) back.set(keyOfPrefix(prefix), prefix);
+
+  let graph: ReturnType<typeof bind>;
+  try {
+    const sources: Record<string, DerivedSeries> = { [BASE_KEY]: series };
+    for (const prefix of prefixes) sources[keyOfPrefix(prefix)] = others[prefix]!;
+    const pondUnits = units
+      ? Object.fromEntries(Object.entries(units).map(([col, unit]) => [toPond(col), unit]))
+      : undefined;
+    graph = bind(sources, {
+      registry: TIDAL_OPS,
+      units: pondUnits,
+      join: { how: 'asof', base: BASE_KEY },
+    });
+  } catch {
+    return undefined;
+  }
+
+  // Each spec in pond's names, and the id map back. Nested specs too: the
+  // node report names every step, and a nested id is a column a later step
+  // reads.
+  const translated = specs.map((s) => mapLeaves(s, toPond) as DeriveSpec);
+  const ids = new Map<string, string>();
+  for (const spec of specs)
+    for (const inner of specsWithin(spec))
+      ids.set(safeId(mapLeaves(inner, toPond) as DeriveSpec), safeId(inner));
+  // Longest first, so an id that starts another id is not taken for it.
+  const pondIds = [...ids.keys()].sort((a, b) => b.length - a.length);
+  const fromPond = (column: string): string => {
+    const exact = ids.get(column);
+    if (exact !== undefined) return exact;
+    // A multi-output step's columns are its id plus the output's suffix.
+    const id = pondIds.find((i) => column.startsWith(i));
+    if (id !== undefined) return `${ids.get(id)!}${column.slice(id.length)}`;
+    const at = column.indexOf(':');
+    const prefix = at > 0 ? back.get(column.slice(0, at)) : undefined;
+    return prefix === undefined ? column : `${prefix}${column.slice(at + 1)}`;
+  };
+  const named = (s: DerivedSeries): DerivedSeries => {
+    const mapping: Record<string, string> = {};
+    for (const col of s.schema.slice(1)) {
+      const name = fromPond(col.name);
+      if (name !== col.name) mapping[col.name] = name;
+    }
+    return (s as unknown as { rename(m: Record<string, string>): DerivedSeries }).rename(mapping);
+  };
+
+  if (specs.length === 0) {
+    try {
+      return { series: named(graph.series), skipped: [], nodes: [] };
+    } catch {
+      return undefined;
+    }
+  }
+  const result = run(graph, {
+    plan: translated,
+    select: translated.map((s) => ({ on: s })),
+    onError: 'skip',
+  });
+  const skipped = new Map<string, DeriveSkip>();
+  for (const s of result.skipped) {
+    const spec = (s.spec ?? (s.select as { on?: unknown } | undefined)?.on) as
+      DeriveSpec | undefined;
+    if (!spec) continue;
+    const pondId = safeId(spec);
+    const id = ids.get(pondId) ?? pondId;
+    if (!skipped.has(id)) skipped.set(id, { id, code: s.code, reason: s.reason });
+  }
+  const nodes = result.nodes.map(({ id, pulled, cached, ms, inputs }) => ({
+    id: fromPond(id),
+    pulled,
+    cached,
+    ms,
+    inputs: inputs.map(fromPond),
+  }));
+  let out: DerivedSeries;
+  try {
+    out = named(result.series ?? graph.series);
+  } catch {
+    return undefined;
+  }
+  return { series: out, skipped: [...skipped.values()], nodes };
+}
+
 /** {@link applyDerivedReport} without the report — the fold most render paths
  *  want (the chart's column-absence handling is the render half of the skip
  *  contract). */
@@ -915,8 +1117,9 @@ export function applyDerived(
   series: DerivedSeries,
   specs: readonly DeriveSpec[],
   units?: Units,
+  others?: Readonly<Record<string, DerivedSeries>>,
 ): DerivedSeries {
-  return applyDerivedReport(series, specs, units).series;
+  return applyDerivedReport(series, specs, units, others).series;
 }
 
 /** One op the study menu can offer, straight from the registry — so a new op

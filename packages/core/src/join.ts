@@ -12,6 +12,11 @@ type JoinedSeries = TimeSeries<SeriesSchema>;
  * (`cmp_iv21`) can fold (TDL-PAIR stage 1), and it is the consumer-side
  * stand-in for per-input source qualification (PND-PROCJOIN).
  *
+ * **The fold uses this only as a fallback** (0.27.0): `applyDerivedReport`'s `others`
+ * joins the other symbols with `@pond-ts/process`'s join node, as of each row,
+ * which also answers the exact-key caveat below. Kept for a caller that wants
+ * the exact-key join itself.
+ *
  * Deliberately rename-then-join, NOT pond's `join(…, { onConflict: 'prefix' })`:
  * pond inserts an implicit `_` separator (`prefixes: ['', 'cmp_']` yields
  * `_iv21` / `cmp__iv21`), which destroys the primary's names — an empty prefix
