@@ -427,6 +427,35 @@ export interface SeriesConfig {
    * the comparison, has nothing to restore.
    */
   compareFn?: PairOp;
+  /**
+   * What a compare reads as its other side (inB), when it is **wired by hand**
+   * rather than automatic. Absent ⇒ automatic: the same chain on the
+   * comparison symbol. Set ⇒ the output of the config `id`, read on the
+   * primary symbol or on the comparison (`side`) — `iv21` against `hv21`, or
+   * against `close` with a `ratio`. Set on the ROOT of a chain, like
+   * {@link compareFn}; the studies on the metric mirror onto this input, and a
+   * function joins the metric with it.
+   *
+   * Saved with the config, and kept when the comparison goes away: like the
+   * function, it sleeps until there is a comparison again. The host does the
+   * wiring at render time and treats an `id` that no longer exists as
+   * automatic. The terminal machine drops a wiring as soon as the other side
+   * is removed or stops being one line to read (joins a pair, draws several
+   * columns, takes a fan).
+   *
+   * The other side is read as its own PLAIN output, never its compare — so
+   * two metrics wired to each other, or a metric wired to its own study, form
+   * no cycle.
+   */
+  compareWith?: CompareWith;
+}
+
+/** A compare's hand-wired other side — see {@link SeriesConfig.compareWith}. */
+export interface CompareWith {
+  /** The config whose output is the other side. */
+  id: string;
+  /** Read on the primary symbol, or on the comparison. */
+  side: 'primary' | 'comparison';
 }
 
 /** The textures in display order. */

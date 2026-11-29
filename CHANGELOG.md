@@ -2,6 +2,29 @@
 
 All packages release together on one version.
 
+## 0.24.0 — 2026-11-29
+
+A compare's other side can be wired by hand.
+
+- **`SeriesConfig.compareWith`** (chart), with the type `CompareWith`
+  (`{ id, side }`): what a compare reads as its other side when it is not
+  automatic. It names another config's output, read on the primary symbol or on
+  the comparison: `iv21` against `hv21`, or against `close` with a `ratio`. Set
+  on the root of a chain, like `compareFn`, it is saved, and like the function
+  it sleeps while no comparison is named. The host does the wiring at render
+  time.
+- **`series.setCompareWith`** (terminal), with the hook `useSetCompareWith`
+  and the guard `compareWithAllowed`: `null` makes the other side automatic
+  again. Refused on a study, on itself, and for an other side with no single
+  line to read. A study is a fine other side (price against its own SMA). A
+  patch cannot set it.
+- A compare goes back to automatic when the config it is wired to is removed
+  (by itself, with its pair or with its row) or stops being one line to read
+  (it joins a pair as a leg, draws several columns, or takes a fan).
+- Preset identity includes the wiring, by what the other side draws (its
+  column) and its side, not by its minted id. A config with no wiring hashes
+  exactly as before.
+
 ## 0.23.0 — 2026-11-28
 
 Two preset sets: one for a chart of one symbol, one for a chart with a

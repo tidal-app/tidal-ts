@@ -83,6 +83,7 @@ export {
   type PairView,
   type SeriesBinding,
   type SeriesConfig,
+  type CompareWith,
   type SeriesAxis,
   type SeriesStyle,
   type SeriesWindow,
