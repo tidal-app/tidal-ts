@@ -132,4 +132,48 @@ describe('another source joined onto a source (step 6b)', () => {
     const b = foldKey([cfg({ id: 'p', column: 'close' }), cfg({ id: 'm', column: `${VOL}iv21` })]);
     expect(a).not.toEqual(b);
   });
+
+  it('an unheld source reading a held one holds it for one grain: a missing day is a gap', () => {
+    const grid = Float64Array.from(minutes);
+    // Vol has day 0 only: it stopped.
+    const stopped = series('vol', 'iv21', [days[0]!], [20]);
+    const out = foldSources(
+      { price: { series: price }, vol: { series: stopped, hold: { grid, grainMs: DAY } } },
+      [cfg({ id: 'm', column: `${VOL}iv21` })],
+    ).price!;
+    expect(read(out, '~vol_iv21')).toEqual(minutes.map((_, i) => (dayOf(i) === 0 ? 20 : NaN)));
+  });
+
+  it("two held sources at different grains meet on the reader's keys", () => {
+    const grid = Float64Array.from(minutes);
+    // A three-day source, one row on day 0, read by the daily vol: each day
+    // takes it (coarser, held for its grain).
+    const slow = series('slow', 'x', [days[0]!], [7]);
+    const ratio: DeriveSpec = { op: 'ratio', inputs: ['iv21', `${sourcePrefix('slow')}x`] };
+    const out = foldSources(
+      {
+        price: { series: price },
+        vol: { series: vol, hold: { grid, grainMs: DAY } },
+        slow: { series: slow, hold: { grid, grainMs: 3 * DAY } },
+      },
+      [cfg({ id: 'r', source: 'vol', column: deriveId(ratio), derive: ratio })],
+    );
+    expect(read(out.vol!, '~slow_x')).toEqual(minutes.map(() => 7));
+    // The other way: the three-day source reads the daily vol, and takes the
+    // last day inside its grain, day 2.
+    const back: DeriveSpec = { op: 'ratio', inputs: ['x', `${VOL}iv21`] };
+    const out2 = foldSources(
+      {
+        vol: { series: vol, hold: { grid, grainMs: DAY } },
+        slow: { series: slow, hold: { grid, grainMs: 3 * DAY } },
+      },
+      [cfg({ id: 'b', source: 'slow', column: deriveId(back), derive: back })],
+    );
+    expect(read(out2.slow!, '~vol_iv21')).toEqual(minutes.map(() => 22));
+  });
+
+  it('a source reading itself reads its own columns', () => {
+    const out = foldSources(unheld, [cfg({ id: 'self', column: `${PRICE}close` })]).price!;
+    expect(read(out, '~price_close')).toEqual(read(out, 'close'));
+  });
 });

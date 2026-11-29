@@ -6,6 +6,7 @@ import {
   parseOtherPrefix,
   sourcePrefix,
   stripOtherSymbol,
+  underPrefix,
 } from './derive.js';
 import { lastInEachGrain } from './regrid.js';
 
@@ -37,6 +38,15 @@ describe('other-reading prefixes (another symbol, another source)', () => {
     expect(stripOtherSymbol('cmp_@SPY_~vol_iv21')).toBe('iv21');
     expect(stripOtherSymbol('~vol_iv21')).toBe('iv21');
     expect(stripOtherSymbol('iv21')).toBe('iv21');
+    // A key that is not a source is no prefix, as `otherPrefixOf` says too.
+    expect(stripOtherSymbol('cmp_~bad-k_x')).toBe('~bad-k_x');
+    expect(otherPrefixOf('cmp_~bad-k_x')).toBe('cmp_');
+  });
+
+  it('underPrefix puts a symbol prefix before a source prefix, never a source on a source', () => {
+    expect(underPrefix('~vol_iv21', 'cmp_')).toBe('cmp_~vol_iv21');
+    expect(underPrefix('~vol_iv21', '~price_')).toBe('~vol_iv21');
+    expect(underPrefix('iv21', '~vol_')).toBe('~vol_iv21');
   });
 
   it('sourcePrefix / isSourceKey', () => {
@@ -69,6 +79,25 @@ describe('lastInEachGrain', () => {
     expect(read(out)).toEqual([2, NaN, 3]);
     const keys = (out.keyColumn() as unknown as { begin: Float64Array }).begin;
     expect(Array.from(keys.subarray(0, out.length))).toEqual([0, DAY, 2 * DAY]);
+  });
+
+  it('a row exactly at the end of a grain belongs to the next one', () => {
+    const edge = TimeSeries.fromColumns({
+      name: 'e',
+      schema: [
+        { name: 'time', kind: 'time' },
+        { name: 'close', kind: 'number' },
+        { name: 'tag', kind: 'string' },
+      ] as const,
+      columns: { time: [5 * MIN, DAY, DAY + MIN], close: [1, NaN, 3], tag: ['a', 'b', 'c'] },
+    }) as unknown as TimeSeries<SeriesSchema>;
+    const out = lastInEachGrain(edge, [0, DAY], DAY);
+    expect(read(out)).toEqual([1, 3]);
+    const tag = out.column('tag' as never) as unknown as { at(i: number): unknown };
+    expect([tag.at(0), tag.at(1)]).toEqual(['a', 'c']);
+    // A missing cell in the picked row stays missing, never reaches back.
+    const gap = lastInEachGrain(edge, [DAY / 2], DAY / 2 + 1);
+    expect(read(gap)).toEqual([NaN]);
   });
 
   it('refuses keys out of order', () => {

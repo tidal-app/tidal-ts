@@ -144,7 +144,7 @@ const specsBySource = (configs: readonly SeriesConfig[]): Record<string, DeriveS
  *  the specs left such a leg reading a column nothing ever joined on: it drew
  *  nothing and, having no `derive`, was filtered out of the panel too — an
  *  invisible, unremovable leg.) */
-const rawCompareColumns = (configs: readonly SeriesConfig[]): Record<string, string[]> => {
+const rawOtherColumns = (configs: readonly SeriesConfig[]): Record<string, string[]> => {
   const m: Record<string, Set<string>> = {};
   for (const c of configs)
     if (c.source && !c.derive && otherPrefixOf(c.column) !== null)
@@ -176,12 +176,19 @@ function prefixesRead(raw: readonly string[], specs: readonly DeriveSpec[]): str
  * series (`cmp_`, `cmp_@SPY_`) of this source or of another one (`~vol_`,
  * `cmp_~vol_`), or `undefined` when the host did not hand it over.
  *
- * Another source joins as of this source's rows, which is right when it is as
- * fine or coarser: daily vol read on one-minute price rows gives each minute
- * its day. Read the other way, a held (coarse) source joining a finer one
- * would pair each day with the last minute BEFORE its key, the previous day's,
- * so the finer one is first read at the coarse keys (`lastInEachGrain`): each
- * day gets its own last minute.
+ * Another source at another grain is first put on this source's keys, so the
+ * as-of join pairs rows exactly:
+ *
+ * - **Coarser** (daily vol read on one-minute price rows): held across the
+ *   rows (`holdAcrossGrid`), as it draws. Each minute gets its day, and a day
+ *   with no row is a gap, where a bare as-of join would carry the last day
+ *   forward for ever.
+ * - **Finer** (one-minute price read on the daily vol rows): its last row in
+ *   each row's grain (`lastInEachGrain`). Joined at the day's midnight key
+ *   as it is, each day would take the last minute BEFORE it, the previous
+ *   day's.
+ *
+ * At the same grain, or reading itself, it joins as it is.
  */
 function otherSeries(
   inputs: SourceInputs,
@@ -202,11 +209,22 @@ function otherSeries(
         ? (from.compare ?? undefined)
         : from.pinned?.[symbol.slice(PINNED_ANY.length, -1)];
   if (!series) return undefined;
-  if (parsed.source !== undefined && input.hold && !from.hold) {
-    const keys = (base.keyColumn() as unknown as { begin: Float64Array }).begin;
-    return lastInEachGrain(series, keys.subarray(0, base.length), input.hold.grainMs);
-  }
-  return series;
+  if (parsed.source === undefined || from === input) return series;
+  // Two sources at different grains meet on this source's own keys, so the
+  // join matches them exactly. `undefined` grain = the axis's, the finest.
+  const mine = input.hold?.grainMs;
+  const theirs = from.hold?.grainMs;
+  if (mine === theirs) return series;
+  const keys = (base.keyColumn() as unknown as { begin: Float64Array }).begin.subarray(
+    0,
+    base.length,
+  );
+  // Coarser: held across these rows for one of ITS grains, as it draws, so a
+  // source that stops leaves a gap rather than its last value for ever.
+  if (theirs !== undefined && (mine === undefined || theirs > mine))
+    return holdAcrossGrid(series, keys, theirs) as unknown as ChartSeries;
+  // Finer: its last row in each of these rows' grains.
+  return lastInEachGrain(series, keys, mine!);
 }
 
 /** The prefix every locked symbol's columns share (`cmp_@`), which the
@@ -232,7 +250,7 @@ export function foldKey(configs: readonly SeriesConfig[]): string {
   // The raw compare COLUMNS, not just the sources: a raw leg reading a locked
   // symbol (`cmp_@SPY_close`) needs that symbol's join, which a source already
   // joining the comparison would not otherwise re-fold for.
-  return JSON.stringify([sorted, rawCompareColumns(configs)]);
+  return JSON.stringify([sorted, rawOtherColumns(configs)]);
 }
 
 /**
@@ -278,7 +296,7 @@ export function foldSourcesReport(
   configs: readonly SeriesConfig[],
 ): { sources: Record<string, ChartSeries>; reports: Record<string, SourceFoldReport> } {
   const specs = specsBySource(configs);
-  const rawColumns = rawCompareColumns(configs);
+  const rawColumns = rawOtherColumns(configs);
   const sources: Record<string, ChartSeries> = {};
   const reports: Record<string, SourceFoldReport> = {};
   for (const [key, input] of Object.entries(inputs)) {

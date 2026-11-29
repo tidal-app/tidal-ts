@@ -130,7 +130,7 @@ export const isSourceKey = (source: string): boolean => /^[A-Za-z0-9]{1,32}$/.te
 function stripSource(column: string): string {
   if (!column.startsWith(SOURCE_START)) return column;
   const end = column.indexOf('_');
-  return end > 1 ? column.slice(end + 1) : column;
+  return end > 1 && isSourceKey(column.slice(1, end)) ? column.slice(end + 1) : column;
 }
 
 /**
@@ -193,11 +193,20 @@ export const isPinnableSymbol = (symbol: string): boolean => /^[A-Za-z0-9.^-]{1,
  * raw column LEAVES, so a nested spec keeps its shape and reads another
  * symbol's columns — `sma(close)` under `cmp_@SPY_` reads `cmp_@SPY_close`.
  * A leaf already reading another symbol (any {@link COMPARE_PREFIX} column)
- * is left alone: prefixing it again would name a column no join carries.
+ * is left alone: prefixing it again would name a column no join carries. So
+ * is a leaf already on another source, under a source prefix
+ * ({@link sourcePrefix}); a symbol prefix still goes in front of it
+ * (`~vol_iv21` under `cmp_` is `cmp_~vol_iv21`).
  */
 export function underPrefix(input: DeriveInput, prefix: string): DeriveInput {
-  if (typeof input === 'string')
-    return input.startsWith(COMPARE_PREFIX) ? input : `${prefix}${input}`;
+  if (typeof input === 'string') {
+    if (input.startsWith(COMPARE_PREFIX)) return input;
+    // A source prefix onto a leaf already on another source would name a
+    // source of a source, which nothing joins.
+    if (prefix.startsWith(SOURCE_START) && parseOtherPrefix(otherPrefixOf(input) ?? '')?.source)
+      return input;
+    return `${prefix}${input}`;
+  }
   if (isPickedInput(input))
     return { from: underPrefix(input.from, prefix) as DeriveSpec, output: input.output };
   return { ...input, inputs: (input.inputs ?? []).map((i) => underPrefix(i, prefix)) };

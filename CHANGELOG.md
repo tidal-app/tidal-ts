@@ -13,12 +13,16 @@ realized vol computed on price (compare node plan, step 6b).
   `cmp_@SPY_~vol_iv21`. `stripOtherSymbol` now takes off a source prefix too.
   `otherPrefixOf(column)` and `parseOtherPrefix(prefix)` read these names.
 - **The fold joins another source when a config reads it** (chart). It reads
-  that source's series from its own entry in the inputs, as of each row of the
-  source being folded, so daily vol gives each one-minute price row its day.
-  The other way round, a held (coarse) source reading a finer one, the finer
-  one is first read at the coarse keys (**`lastInEachGrain`**, core): each
-  day takes its own last minute, not the previous day's. A study on the other
+  that source's series from its own entry in the inputs and puts it on the
+  reading source's keys first, so the join pairs rows exactly. A coarser
+  source (daily vol read on one-minute price) is held across the rows for one
+  of its grains, as it draws: each minute gets its day, and a day with no row
+  is a gap. A finer one (price read on held daily vol) gives each row its
+  last row inside that row's grain (**`lastInEachGrain`**, core): each day
+  takes its own last minute, not the previous day's. A study on the other
   side runs on the metric's rows, like every part of a compare.
+- `underPrefix` leaves a leaf already on another source alone under a source
+  prefix; a symbol prefix still goes in front (`cmp_~vol_iv21`).
 - `applyDerivedReport`'s `others` takes any of these prefixes. The engine's
   key for each is now the prefix itself, which only shows in a skip's
   `reason` text.
