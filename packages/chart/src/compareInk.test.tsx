@@ -130,6 +130,27 @@ describe('compareInk', () => {
     expect(axisColors).toContain('#c53d26');
   });
 
+  it('a colour picked for the compared line (compareStyle) wins over the before ink', () => {
+    const own = { ...mirror, compareStyle: { color: '#1f6feb', opacity: 0.5 } };
+    const p = prepareChart({ price: { series: price, compare: other } }, [
+      { id: 'r', configs: [primary, own] },
+    ]);
+    act(() => {
+      create(
+        <TimeSeriesChart
+          rows={[{ id: 'r', height: 200, configs: p.rows[0]!.configs }]}
+          sources={p.sources}
+          theme={defaultTheme}
+          compareInk="#8c8882"
+        />,
+      );
+    });
+    const t = themes.at(-1)!;
+    expect(t.area['p__auto']!.fill).toBe('#1f6feb');
+    // …and the reference keeps its own colour: the pick is the one line's.
+    expect(t.area['p']!.fill).toBe('#c53d26');
+  });
+
   it('changes nothing when absent', () => {
     const t = render(undefined);
     expect(t.line['p__auto']!.color).toBe('#c53d26');

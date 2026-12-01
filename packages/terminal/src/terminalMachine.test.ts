@@ -1854,6 +1854,43 @@ describe('canonRows is mint-independent', () => {
   });
 });
 
+describe('canonRows: how a metric reads under a comparison', () => {
+  const one = (extra: Parameters<typeof cfg>[1]) => [
+    { id: 'top', height: 0, configs: [cfg('iv21', extra)] },
+  ];
+  // The compare fields hash as a tail cut after the last one present, which
+  // is exactly what each was appended as when it arrived — so a preset saved
+  // before `compareStyle` existed still matches the live chart it saved.
+  it('hashes the compare tail as before for each mix of the older fields', () => {
+    const tail = (extra: Parameters<typeof cfg>[1]) =>
+      JSON.parse(canonRows(one(extra)))[0][1][0].slice(
+        JSON.parse(canonRows(one({})))[0][1][0].length,
+      );
+    expect(tail({})).toEqual([]);
+    expect(tail({ compareFn: 'ratio' })).toEqual(['ratio']);
+    expect(tail({ compareOn: 'SPY' })).toEqual([null, null, 'SPY']);
+    expect(tail({ compareFn: 'ratio', compareOn: 'SPY' })).toEqual(['ratio', null, 'SPY']);
+    const w = { id: 'seed:iv21', side: 'comparison' as const };
+    expect(tail({ compareWith: w })).toEqual([null, ['iv21', 'comparison']]);
+    expect(tail({ compareFn: 'ratio', compareWith: w })).toEqual(['ratio', ['iv21', 'comparison']]);
+    expect(tail({ compareWith: w, compareOn: 'SPY' })).toEqual([
+      null,
+      ['iv21', 'comparison'],
+      'SPY',
+    ]);
+  });
+
+  it("separates a compared line's own style, key order aside", () => {
+    expect(canonRows(one({ compareStyle: { lineWidth: 2 } }))).not.toBe(canonRows(one({})));
+    expect(canonRows(one({ compareStyle: {} }))).toBe(canonRows(one({})));
+    // A field cleared to undefined is absent, as after a JSON round-trip.
+    expect(canonRows(one({ compareStyle: { lineWidth: undefined } }))).toBe(canonRows(one({})));
+    expect(canonRows(one({ compareStyle: { lineWidth: 2, opacity: 0.5 } }))).toBe(
+      canonRows(one({ compareStyle: { opacity: 0.5, lineWidth: 2 } })),
+    );
+  });
+});
+
 describe('axis side swap (the panel ⇄)', () => {
   it('moves a whole SHARED axis to the free side — every member travels', () => {
     const { actor, ctx, idOf } = start();

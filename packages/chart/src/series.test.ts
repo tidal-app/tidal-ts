@@ -16,6 +16,7 @@ import {
   formatSeriesValue,
   seriesLineDashArray,
   seriesLineWidth,
+  seriesOpacity,
   effectiveAxisBounds,
   clampBoundsToLocks,
   barZeroLock,
@@ -121,6 +122,48 @@ describe('seriesLineWidth / seriesLineDashArray', () => {
     // …and take a texture asked for, which the secondary line never does.
     expect(seriesLineDashArray(cfg({ derive: RATIO, lineDash: 'dotted' }))).toEqual([1.5, 3]);
     expect(seriesLineDashArray(cfg({ column: 'cmp_iv21', lineDash: 'solid' }))).toEqual([6, 4]);
+  });
+
+  it("a compared line's own compareStyle overrides the comparisons category", () => {
+    const cmp = cfg({
+      column: 'cmp_iv21',
+      lineWidth: 3,
+      lineDash: 'solid',
+      opacity: 0.8,
+      compareStyle: { lineWidth: 2, lineDash: 'dotted', opacity: 0.4 },
+    });
+    expect(seriesLineWidth(cmp)).toBe(2);
+    expect(seriesLineDashArray(cmp)).toEqual([...DOT_PATTERN]);
+    expect(seriesOpacity(cmp)).toBe(0.4);
+    // A field it leaves out falls back as before: the category's texture, the
+    // config's own opacity.
+    const partial = cfg({ column: 'cmp_iv21', opacity: 0.8, compareStyle: { lineWidth: 2 } });
+    expect(seriesLineDashArray(partial)).toEqual([6, 4]);
+    expect(seriesOpacity(partial)).toBe(0.8);
+  });
+
+  it("a compared study's outputs take its picked colour unless one names its own", () => {
+    const spec = { op: 'macd', inputs: ['cmp_close'] } as const;
+    const study = cfg({
+      column: 'macd',
+      style: 'lines',
+      derive: spec,
+      compareStyle: { color: '#1f6feb' },
+      outputStyles: { Signal: { color: '#00aa00' } },
+    });
+    expect(outputLook(study, 0).color).toBe('#1f6feb');
+    expect(outputLook(study, 1).color).toBe('#00aa00');
+  });
+
+  it('ignores compareStyle on a series that does not draw as a comparison', () => {
+    // A metric carries it for its compared copy; its own line is untouched.
+    const metric = cfg({
+      unit: '$',
+      compareStyle: { lineWidth: 3, lineDash: 'dotted', opacity: 0.2 },
+    });
+    expect(seriesLineWidth(metric)).toBe(1.5);
+    expect(seriesLineDashArray(metric)).toBeUndefined();
+    expect(seriesOpacity(metric)).toBe(1);
   });
 });
 

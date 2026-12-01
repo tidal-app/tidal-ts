@@ -2529,36 +2529,48 @@ export function canonRows(rows: readonly RowState[]): string {
                 .map((k) => [k, c.outputStyles![k]])
             : null,
           c.fan ?? null,
-          // How the metric reads under a comparison: one joined line or two.
-          // Appended only when set, so a config without one hashes exactly as
-          // it did before the field existed and a saved preset still matches.
-          ...(c.compareFn ? [c.compareFn] : []),
-          // …and what it reads as its other side, when that is wired by hand.
-          // Appended the same way, after a placeholder for an absent function.
-          ...(c.compareWith
-            ? [
-                ...(c.compareFn ? [] : [null]),
-                [
+          // How the metric reads under a comparison, appended only when any of
+          // it is set, so a config without it hashes exactly as it did before
+          // these fields existed and a saved preset still matches: one joined
+          // line or two (`compareFn`), what it reads as its other side when
+          // wired by hand (`compareWith`), the symbol it is locked to
+          // (`compareOn`), and how its compared line draws (`compareStyle`).
+          // Each takes its slot, an absent one a `null`, and the tail is cut
+          // after the last one present.
+          ...trimNulls([
+            c.compareFn || null,
+            c.compareWith
+              ? [
                   columnOf.get(c.compareWith.id) ?? null,
                   c.compareWith.side,
                   ...(c.compareWith.output ? [c.compareWith.output] : []),
-                ],
-              ]
-            : []),
-          // …and the symbol it is locked to: the one symbol a preset carries.
-          // After placeholders for whatever is absent before it.
-          ...(c.compareOn
-            ? [
-                ...(c.compareFn || c.compareWith ? [] : [null]),
-                ...(c.compareWith ? [] : [null]),
-                c.compareOn,
-              ]
-            : []),
+                ]
+              : null,
+            c.compareOn || null,
+            styleEntries(c.compareStyle),
+          ]),
         ]),
       ];
     }),
   );
 }
+
+/** A style's set fields as key-sorted pairs, or `null` when none is set: a
+ *  field cleared to `undefined` hashes as absent, as it reads after a JSON
+ *  round-trip (PR #53 review). */
+const styleEntries = (st: object | undefined): [string, unknown][] | null => {
+  const set = Object.entries(st ?? {})
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return set.length > 0 ? set : null;
+};
+
+/** `xs` without its trailing `null`s. */
+const trimNulls = (xs: readonly unknown[]): unknown[] => {
+  let n = xs.length;
+  while (n > 0 && xs[n - 1] === null) n--;
+  return xs.slice(0, n);
+};
 
 /** The active slot: first saved preset whose rows deep-equal the live rows, else
  *  null (custom). The single derivation behind the filled circle + the seed. */

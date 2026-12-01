@@ -73,6 +73,8 @@ import {
   seriesAxisId,
   seriesLineDashArray,
   seriesLineWidth,
+  seriesOpacity,
+  compareStyleOf,
   isCompareSide,
   drawsAsCompare,
   sharedAxisId,
@@ -792,7 +794,7 @@ function TimeSeriesChartInner({
         // the before ink (`isCompareSide`) both turn on the column and spec,
         // which a study re-pointed at the other symbol changes under one id.
         const side = `${drawsAsCompare(c) ? 'c' : ''}${isCompareSide(c) ? 's' : ''}`;
-        return `${c.id}:${side}:${c.color}:${sp.mode}:${sp.rise}:${sp.fall}:${c.style}:${seriesLineWidth(c, settings)}:${c.lineDash ?? ''}:${c.opacity ?? ''}:${c.fan?.join(',') ?? ''}:${marks}:${c.outputStyles ? JSON.stringify(c.outputStyles) : ''}`;
+        return `${c.id}:${side}:${c.color}:${sp.mode}:${sp.rise}:${sp.fall}:${c.style}:${seriesLineWidth(c, settings)}:${c.lineDash ?? ''}:${c.opacity ?? ''}:${c.fan?.join(',') ?? ''}:${marks}:${c.outputStyles ? JSON.stringify(c.outputStyles) : ''}:${c.compareStyle ? JSON.stringify(c.compareStyle) : ''}`;
       })
       .join('|') +
     '#' +
@@ -824,13 +826,16 @@ function TimeSeriesChartInner({
       // The compared side draws in the host's BEFORE ink (`compareInk`); every
       // other series in its own. Its outputs follow it, so a study on the
       // compared leg is "before" too.
-      const before = compareInk !== undefined && isCompareSide(c);
+      // A colour picked for the one compared line (`compareStyle.color`)
+      // overrides the theme's before ink, as it does the config's own.
+      const picked = compareStyleOf(c)?.color;
+      const before = !picked && compareInk !== undefined && isCompareSide(c);
       const inkOf = (color: string) => (before ? compareInk! : resolveColor(color));
-      const stroke = inkOf(c.color);
+      const stroke = inkOf(picked ?? c.color);
       const isDim = dim.has(c.id);
       // The user's opacity and the chart's dimming compose: a half-opaque line
       // that is also dimmed is fainter still, never back to full strength.
-      const own = opacityOf(c.opacity);
+      const own = opacityOf(seriesOpacity(c));
       const alpha = own * (isDim ? 0.22 : 1);
       const color = withAlpha(stroke, alpha);
       const width = seriesLineWidth(c, settings);

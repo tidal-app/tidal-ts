@@ -383,6 +383,19 @@ export interface SeriesConfig {
    */
   outputStyles?: Readonly<Record<string, OutputStyle>>;
   /**
+   * How this config draws when it draws AS a comparison ({@link drawsAsCompare}
+   * — the dashed copy of a metric on the other symbol, or a study on it). Each
+   * field overrides that one line's default and nothing else: its weight and
+   * texture (else the config's own `lineWidth` for the weight, then the
+   * settings' `comparisons` category), its colour (else
+   * {@link TimeSeriesChartProps.compareInk} on the compared side, else the
+   * config's own) and its opacity (else the config's own). An empty entry
+   * changes nothing. Ignored on a series that does not draw as a comparison,
+   * so a host may keep it on a metric whose copy it builds by spreading the
+   * metric, and the copy picks it up.
+   */
+  compareStyle?: OutputStyle;
+  /**
    * The outputs of its multi-output source this study runs on, when it runs on
    * MORE than one — an SMA of a band's `Upper` and `Lower` is one study drawing
    * two smoothed edges, not two studies.
@@ -1036,7 +1049,19 @@ export function seriesLineWidth(
   s: SeriesConfig,
   settings: ChartSettings = DEFAULT_CHART_SETTINGS,
 ): number {
-  return s.lineWidth ?? seriesCategoryStyle(s, settings).weight;
+  return compareStyleOf(s)?.lineWidth ?? s.lineWidth ?? seriesCategoryStyle(s, settings).weight;
+}
+
+/** A comparison-drawing series' own {@link SeriesConfig.compareStyle}, or
+ *  `undefined` on any other series (where the field is ignored). */
+export function compareStyleOf(s: SeriesConfig): OutputStyle | undefined {
+  return s.compareStyle && drawsAsCompare(s) ? s.compareStyle : undefined;
+}
+
+/** A series' opacity, `0..1`: a comparison's own (`compareStyle.opacity`),
+ *  else the config's, else full strength. */
+export function seriesOpacity(s: SeriesConfig): number {
+  return compareStyleOf(s)?.opacity ?? s.opacity ?? 1;
 }
 
 /** The dash pattern a `'dotted'` line draws with — short enough to read as
@@ -1049,13 +1074,17 @@ export function dashPattern(dash: LineDash | undefined): readonly [number, numbe
 }
 
 /** A series' dash pattern (`undefined` = solid): its own `lineDash`, else its
- *  category's style. A comparison-reading series always takes its category's:
- *  there the texture is not decoration but the symbol it reads. */
+ *  category's style. A comparison-reading series ignores `lineDash` — there the
+ *  texture is the symbol it reads, and a copy built by spreading its metric
+ *  would otherwise inherit the metric's — and takes its category's unless its
+ *  own `compareStyle` names one: a texture picked for that one line. */
 export function seriesLineDashArray(
   s: SeriesConfig,
   settings: ChartSettings = DEFAULT_CHART_SETTINGS,
 ): readonly [number, number] | undefined {
-  if (s.lineDash && !drawsAsCompare(s)) return dashPattern(s.lineDash);
+  if (drawsAsCompare(s))
+    return dashPattern(compareStyleOf(s)?.lineDash ?? seriesCategoryStyle(s, settings).dash);
+  if (s.lineDash) return dashPattern(s.lineDash);
   return dashPattern(seriesCategoryStyle(s, settings).dash);
 }
 
@@ -1113,10 +1142,10 @@ export function outputLook(
           : undefined
         : OUTPUT_DASHES[(index - 1) % OUTPUT_DASHES.length];
   return {
-    color: own?.color ?? c.color,
+    color: own?.color ?? compareStyleOf(c)?.color ?? c.color,
     width: own?.lineWidth ?? (lead ? width : Math.max(1, width - 0.5)),
     ...(dash ? { dash } : {}),
-    opacity: own?.opacity ?? c.opacity ?? 1,
+    opacity: own?.opacity ?? seriesOpacity(c),
   };
 }
 

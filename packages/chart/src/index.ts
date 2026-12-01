@@ -48,6 +48,8 @@ export {
   seriesCategoryStyle,
   seriesLineDashArray,
   seriesLineWidth,
+  seriesOpacity,
+  compareStyleOf,
   sharedAxisId,
   type AxisRange,
   effectiveAxisBounds,
