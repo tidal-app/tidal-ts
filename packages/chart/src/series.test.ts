@@ -142,6 +142,19 @@ describe('seriesLineWidth / seriesLineDashArray', () => {
     expect(seriesOpacity(partial)).toBe(0.8);
   });
 
+  it("a compared study's outputs take its picked colour unless one names its own", () => {
+    const spec = { op: 'macd', inputs: ['cmp_close'] } as const;
+    const study = cfg({
+      column: 'macd',
+      style: 'lines',
+      derive: spec,
+      compareStyle: { color: '#1f6feb' },
+      outputStyles: { Signal: { color: '#00aa00' } },
+    });
+    expect(outputLook(study, 0).color).toBe('#1f6feb');
+    expect(outputLook(study, 1).color).toBe('#00aa00');
+  });
+
   it('ignores compareStyle on a series that does not draw as a comparison', () => {
     // A metric carries it for its compared copy; its own line is untouched.
     const metric = cfg({

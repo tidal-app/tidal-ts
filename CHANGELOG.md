@@ -9,7 +9,8 @@ opacity, each overriding the default it otherwise takes.
 
 - **`SeriesConfig.compareStyle`** (chart): how a config draws when it draws as
   a comparison (`drawsAsCompare`). Each field overrides that one line's
-  default: weight and texture (else the settings' `comparisons` category),
+  default: weight and texture (else the config's own `lineWidth` for the
+  weight, then the settings' `comparisons` category),
   colour (else `compareInk` on the compared side, else the config's own) and
   opacity (else the config's own). Ignored on any other series, so a host
   that builds the compared copy by spreading its metric can keep the field on

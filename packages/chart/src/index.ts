@@ -49,7 +49,7 @@ export {
   seriesLineDashArray,
   seriesLineWidth,
   seriesOpacity,
-  compareOwn,
+  compareStyleOf,
   sharedAxisId,
   type AxisRange,
   effectiveAxisBounds,

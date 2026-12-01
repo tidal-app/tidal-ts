@@ -1870,11 +1870,21 @@ describe('canonRows: how a metric reads under a comparison', () => {
     expect(tail({ compareFn: 'ratio' })).toEqual(['ratio']);
     expect(tail({ compareOn: 'SPY' })).toEqual([null, null, 'SPY']);
     expect(tail({ compareFn: 'ratio', compareOn: 'SPY' })).toEqual(['ratio', null, 'SPY']);
+    const w = { id: 'seed:iv21', side: 'comparison' as const };
+    expect(tail({ compareWith: w })).toEqual([null, ['iv21', 'comparison']]);
+    expect(tail({ compareFn: 'ratio', compareWith: w })).toEqual(['ratio', ['iv21', 'comparison']]);
+    expect(tail({ compareWith: w, compareOn: 'SPY' })).toEqual([
+      null,
+      ['iv21', 'comparison'],
+      'SPY',
+    ]);
   });
 
   it("separates a compared line's own style, key order aside", () => {
     expect(canonRows(one({ compareStyle: { lineWidth: 2 } }))).not.toBe(canonRows(one({})));
     expect(canonRows(one({ compareStyle: {} }))).toBe(canonRows(one({})));
+    // A field cleared to undefined is absent, as after a JSON round-trip.
+    expect(canonRows(one({ compareStyle: { lineWidth: undefined } }))).toBe(canonRows(one({})));
     expect(canonRows(one({ compareStyle: { lineWidth: 2, opacity: 0.5 } }))).toBe(
       canonRows(one({ compareStyle: { opacity: 0.5, lineWidth: 2 } })),
     );

@@ -386,7 +386,8 @@ export interface SeriesConfig {
    * How this config draws when it draws AS a comparison ({@link drawsAsCompare}
    * — the dashed copy of a metric on the other symbol, or a study on it). Each
    * field overrides that one line's default and nothing else: its weight and
-   * texture (else the settings' `comparisons` category), its colour (else
+   * texture (else the config's own `lineWidth` for the weight, then the
+   * settings' `comparisons` category), its colour (else
    * {@link TimeSeriesChartProps.compareInk} on the compared side, else the
    * config's own) and its opacity (else the config's own). An empty entry
    * changes nothing. Ignored on a series that does not draw as a comparison,
@@ -1048,19 +1049,19 @@ export function seriesLineWidth(
   s: SeriesConfig,
   settings: ChartSettings = DEFAULT_CHART_SETTINGS,
 ): number {
-  return compareOwn(s)?.lineWidth ?? s.lineWidth ?? seriesCategoryStyle(s, settings).weight;
+  return compareStyleOf(s)?.lineWidth ?? s.lineWidth ?? seriesCategoryStyle(s, settings).weight;
 }
 
 /** A comparison-drawing series' own {@link SeriesConfig.compareStyle}, or
  *  `undefined` on any other series (where the field is ignored). */
-export function compareOwn(s: SeriesConfig): OutputStyle | undefined {
+export function compareStyleOf(s: SeriesConfig): OutputStyle | undefined {
   return s.compareStyle && drawsAsCompare(s) ? s.compareStyle : undefined;
 }
 
 /** A series' opacity, `0..1`: a comparison's own (`compareStyle.opacity`),
  *  else the config's, else full strength. */
 export function seriesOpacity(s: SeriesConfig): number {
-  return compareOwn(s)?.opacity ?? s.opacity ?? 1;
+  return compareStyleOf(s)?.opacity ?? s.opacity ?? 1;
 }
 
 /** The dash pattern a `'dotted'` line draws with — short enough to read as
@@ -1082,7 +1083,7 @@ export function seriesLineDashArray(
   settings: ChartSettings = DEFAULT_CHART_SETTINGS,
 ): readonly [number, number] | undefined {
   if (drawsAsCompare(s))
-    return dashPattern(compareOwn(s)?.lineDash ?? seriesCategoryStyle(s, settings).dash);
+    return dashPattern(compareStyleOf(s)?.lineDash ?? seriesCategoryStyle(s, settings).dash);
   if (s.lineDash) return dashPattern(s.lineDash);
   return dashPattern(seriesCategoryStyle(s, settings).dash);
 }
@@ -1141,7 +1142,7 @@ export function outputLook(
           : undefined
         : OUTPUT_DASHES[(index - 1) % OUTPUT_DASHES.length];
   return {
-    color: own?.color ?? compareOwn(c)?.color ?? c.color,
+    color: own?.color ?? compareStyleOf(c)?.color ?? c.color,
     width: own?.lineWidth ?? (lead ? width : Math.max(1, width - 0.5)),
     ...(dash ? { dash } : {}),
     opacity: own?.opacity ?? seriesOpacity(c),

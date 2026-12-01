@@ -74,7 +74,7 @@ import {
   seriesLineDashArray,
   seriesLineWidth,
   seriesOpacity,
-  compareOwn,
+  compareStyleOf,
   isCompareSide,
   drawsAsCompare,
   sharedAxisId,
@@ -828,7 +828,7 @@ function TimeSeriesChartInner({
       // compared leg is "before" too.
       // A colour picked for the one compared line (`compareStyle.color`)
       // overrides the theme's before ink, as it does the config's own.
-      const picked = compareOwn(c)?.color;
+      const picked = compareStyleOf(c)?.color;
       const before = !picked && compareInk !== undefined && isCompareSide(c);
       const inkOf = (color: string) => (before ? compareInk! : resolveColor(color));
       const stroke = inkOf(picked ?? c.color);

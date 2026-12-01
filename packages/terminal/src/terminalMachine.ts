@@ -2547,17 +2547,23 @@ export function canonRows(rows: readonly RowState[]): string {
                 ]
               : null,
             c.compareOn || null,
-            c.compareStyle && Object.keys(c.compareStyle).length > 0
-              ? Object.keys(c.compareStyle)
-                  .sort()
-                  .map((k) => [k, c.compareStyle![k as keyof typeof c.compareStyle]])
-              : null,
+            styleEntries(c.compareStyle),
           ]),
         ]),
       ];
     }),
   );
 }
+
+/** A style's set fields as key-sorted pairs, or `null` when none is set: a
+ *  field cleared to `undefined` hashes as absent, as it reads after a JSON
+ *  round-trip (PR #53 review). */
+const styleEntries = (st: object | undefined): [string, unknown][] | null => {
+  const set = Object.entries(st ?? {})
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return set.length > 0 ? set : null;
+};
 
 /** `xs` without its trailing `null`s. */
 const trimNulls = (xs: readonly unknown[]): unknown[] => {
