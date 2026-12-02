@@ -2,6 +2,9 @@ import { assign, enqueueActions, setup } from 'xstate';
 import {
   COMPARE_PREFIX,
   isPinnableSymbol,
+  pinnedPrefix,
+  pinnedSymbolsOf,
+  underPrefix,
   stripOtherSymbol,
   hasPairOp,
   usesCompare,
@@ -1139,12 +1142,18 @@ const underCompare = (input: DeriveInput): DeriveInput =>
  *  or `'compare'`, re-resolving when the ticker bar changes, which is what
  *  makes a preset safe — and an optional per-leg study that smooths the leg
  *  WITHOUT seating it (a nested graph input; the engine dedupes it against a
- *  seated copy by content-addressing). A PINNED symbol (a fixed ticker) is the
- *  deferred third binding — it needs per-leg fetches (stage 2 of the picker).
+ *  seated copy by content-addressing). The third binding, a PINNED symbol (a
+ *  fixed ticker), is `symbol` on a comparison-side leg; the host fetches it
+ *  (see `pinnedSymbolsOf`).
  */
 export interface PairLegInput {
   metricId: string;
   entity?: 'primary' | 'compare';
+  /** With `entity: 'compare'`: read on this PINNED symbol (`SPY`) instead of
+   *  the bar's comparison — the leg's columns are `cmp_@SPY_*`, which the host
+   *  fetches as it does a locked source. Refused for a name
+   *  {@link isPinnableSymbol} refuses. */
+  symbol?: string;
   study?: { op: 'sma' | 'ema'; period: number };
 }
 
@@ -1223,7 +1232,11 @@ const boundLeg = (leg: PairLeg, input: PairLegInput): { graph: DeriveInput; labe
     graph = { op: input.study.op, params: { period: input.study.period }, inputs: [graph] };
     label = `${label} · ${input.study.op.toUpperCase()}(${input.study.period})`;
   }
-  if (input.entity === 'compare') {
+  if (input.entity === 'compare' && input.symbol) {
+    // A PINNED leg names its ticker: it does not follow the bar.
+    graph = underPrefix(graph, pinnedPrefix(input.symbol));
+    label = `${label} (${input.symbol})`;
+  } else if (input.entity === 'compare') {
     graph = underCompare(graph);
     // Role-bound legs print the ROLE, never a ticker — a ticker in a chip is
     // reserved for a PINNED leg (the binding-legibility rule, Tidal's pairs plan).
@@ -1334,7 +1347,11 @@ function partLabel(scope: EditScope, part: PairPart): string {
     (acc, st) => `${acc} · ${partStudyLabel(st)}`,
     columnLabel(scope, part.base),
   );
-  return part.entity === 'compare' ? `${studied} (cmp)` : studied;
+  if (part.entity !== 'compare') return studied;
+  // A leg pinned to a ticker names it; one bound to the comparison names the
+  // role (the binding-legibility rule, as in `boundLeg`).
+  const pinned = pinnedSymbolsOf(part.metric);
+  return pinned.length === 1 ? `${studied} (${pinned[0]})` : `${studied} (cmp)`;
 }
 
 /** The display name of a column — its catalog entry's, else a seated config's,
@@ -2671,6 +2688,28 @@ export const terminalMachine = setup({
       const b = resolveLeg(context, event.b.metricId);
       if (!a || !b) return false;
       if (a.source !== b.source) return false;
+      // A pinned leg names a symbol a column prefix can carry, and only on
+      // the comparison side.
+      for (const leg of [event.a, event.b])
+        if (
+          leg.symbol !== undefined &&
+          (leg.entity !== 'compare' ||
+            typeof leg.symbol !== 'string' ||
+            !isPinnableSymbol(leg.symbol))
+        )
+          return false;
+      // …and a leg pinned to a ticker must not already read the comparison:
+      // the pin rewrites only this symbol's leaves, so the leg would read two
+      // other symbols at once (PR #55 review).
+      for (const [leg, input] of [
+        [a, event.a],
+        [b, event.b],
+      ] as const)
+        if (
+          input.symbol !== undefined &&
+          (leg.column.startsWith(COMPARE_PREFIX) || (leg.spec && usesCompare(leg.spec)))
+        )
+          return false;
       // A MULTI-OUTPUT study cannot be a pair LEG either, and for the same
       // reason it cannot be a study target: its column is a spec id naming none
       // of its own columns, so the spread would read nothing. Refusing here is

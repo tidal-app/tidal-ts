@@ -50,6 +50,7 @@ export {
   isPinnableSymbol,
   underPrefix,
   readsPrefix,
+  pinnedSymbolsOf,
   readsColumn,
   stripOtherSymbol,
   sourcePrefix,

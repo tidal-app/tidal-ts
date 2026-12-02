@@ -27,6 +27,7 @@ import {
   withStudyColumn,
   isStudyOp,
   pinnedPrefix,
+  pinnedSymbolsOf,
   isPinnableSymbol,
   underPrefix,
   readsPrefix,
@@ -922,5 +923,30 @@ describe('stripOtherSymbol — naming a reading apart from whose it is', () => {
     const part = readPart({ op: 'sma', inputs: ['cmp_@SPY_iv21'], params: { period: 5 } })!;
     expect(part.base).toBe('iv21');
     expect(part.entity).toBe('compare');
+  });
+});
+
+describe('pinnedSymbolsOf', () => {
+  it('names each locked symbol a spec reads, once, at any depth', () => {
+    const spec = {
+      op: 'ratio',
+      inputs: [
+        { op: 'sma', params: { period: 5 }, inputs: ['cmp_@SPY_volume'] },
+        { op: 'diff', inputs: ['cmp_@QQQ_~vol_iv21', 'cmp_@SPY_close'] },
+      ],
+    };
+    expect(pinnedSymbolsOf(spec)).toEqual(['SPY', 'QQQ']);
+  });
+  it('reads a raw column and a picked output too', () => {
+    expect(pinnedSymbolsOf('cmp_@SPY_volume')).toEqual(['SPY']);
+    expect(
+      pinnedSymbolsOf({
+        from: { op: 'bollinger', params: { period: 20 }, inputs: ['cmp_@QQQ_close'] },
+        output: 'mid',
+      }),
+    ).toEqual(['QQQ']);
+  });
+  it('ignores this symbol and the comparison', () => {
+    expect(pinnedSymbolsOf({ op: 'ratio', inputs: ['volume', 'cmp_volume'] })).toEqual([]);
   });
 });
