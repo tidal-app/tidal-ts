@@ -30,6 +30,7 @@ import {
   pinnedSymbolsOf,
   isPinnableSymbol,
   underPrefix,
+  sourcePrefix,
   readsPrefix,
   stripOtherSymbol,
   type DeriveSpec,
@@ -948,5 +949,23 @@ describe('pinnedSymbolsOf', () => {
   });
   it('ignores this symbol and the comparison', () => {
     expect(pinnedSymbolsOf({ op: 'ratio', inputs: ['volume', 'cmp_volume'] })).toEqual([]);
+  });
+});
+
+describe('underPrefix with a source prefix (PR #56 review)', () => {
+  it('goes after a symbol prefix the leaf already reads', () => {
+    expect(underPrefix('cmp_close', sourcePrefix('price'))).toBe('cmp_~price_close');
+    expect(underPrefix('cmp_@SPY_close', sourcePrefix('price'))).toBe('cmp_@SPY_~price_close');
+    expect(underPrefix('close', sourcePrefix('price'))).toBe('~price_close');
+    // Already another source's: left alone.
+    expect(underPrefix('cmp_~vol_iv21', sourcePrefix('price'))).toBe('cmp_~vol_iv21');
+  });
+});
+
+describe('readPart across sources', () => {
+  it('another source of this symbol is not the comparison', () => {
+    expect(readPart('~price_close')?.entity).toBe('primary');
+    expect(readPart('cmp_~price_close')?.entity).toBe('compare');
+    expect(readPart('~price_close')?.base).toBe('close');
   });
 });

@@ -4153,6 +4153,28 @@ describe('series.addPair across two data sources', () => {
     expect(spreadOf(ctx)!.derive!.inputs).toEqual(['iv21', 'cmp_@SPY_~price_close']);
   });
 
+  it('a B already reading the comparison reads it on its own source', () => {
+    const { actor, ctx, leg, idOf } = start();
+    // A price-source spread over the comparison, then that spread as B.
+    actor.send({
+      type: 'series.addPair',
+      a: { metricId: leg('price') },
+      b: { metricId: leg('price'), entity: 'compare' },
+      op: 'diff',
+    });
+    const priceSpread = idOf('p1:diff(close+cmp_close;)');
+    actor.send({
+      type: 'series.addPair',
+      a: { metricId: leg('iv21') },
+      b: { metricId: priceSpread },
+      op: 'ratio',
+    });
+    expect(spreadOf(ctx)!.derive!.inputs).toEqual([
+      'iv21',
+      { op: 'diff', inputs: ['~price_close', 'cmp_~price_close'] },
+    ]);
+  });
+
   it("refuses two sources unjoined: each line is its own source's", () => {
     const { actor, ctx, leg } = start();
     const before = ctx().rows;
