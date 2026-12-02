@@ -441,6 +441,17 @@ export interface SeriesConfig {
    */
   compareFn?: PairOp;
   /**
+   * On a compare (a spread, `ratio(A, B)`): draw its two inputs, A solid and
+   * B dashed, instead of the function's one line: the Compare node's Out set
+   * to Pass through. The spec keeps its function, so switching back has
+   * nothing to restore. The host does the drawing; absent ⇒ the function's
+   * line. A study built on the compare still reads the function's column
+   * here; a host that draws the inputs decides what such a study reads (Tidal
+   * runs it on A). Not the same as an `addPair` with op `'none'`, which seats
+   * the two legs as two configs from the start.
+   */
+  passThrough?: true;
+  /**
    * The symbol a compare's other side (inB) is **locked** to — `SPY` — in
    * place of the bar's comparison. Absent ⇒ inB reads the comparison. A lock
    * belongs to a DATA SOURCE, not a line (the terminal's `sourceLocks`): the

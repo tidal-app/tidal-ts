@@ -441,6 +441,11 @@ export type TerminalEvent =
    *  refuses. Allowed with no comparison named: the function sleeps until
    *  there is one, and the machine cannot see whether there is. */
   | { type: 'series.setCompareFn'; id: string; fn: PairOp | null }
+  /** Set a compare's Out: a function (re-specs the spread, and everything
+   *  built on it) or `'none'`, Pass through (draws its two inputs;
+   *  {@link SeriesConfig.passThrough}). Refused for anything that is not a
+   *  compare, and for a function the spread's dependents cannot take. */
+  | { type: 'series.setPairOut'; id: string; out: PairLensOp }
   /** Lock a data source's comparison side to a symbol, or `null` to read the
    *  bar's comparison again ({@link TerminalContext.sourceLocks}). Refused for
    *  a name {@link isPinnableSymbol} refuses. */
@@ -1618,9 +1623,10 @@ export function dataColumnsAllowed(
  * presentation field: a patch may not rewrite which config a study is on.
  */
 function coherentPatch(c: SeriesConfig, patch: Partial<SeriesConfig>): SeriesConfig {
-  // `compareFn` is set only through `series.setCompareFn` and its guard; a
-  // patch that names it (an untyped caller) is not let around that guard.
-  const { compareFn: _ignored, compareOn: _locked, ...asked } = patch;
+  // `compareFn` is set only through `series.setCompareFn` and its guard, and
+  // `passThrough` only through `series.setPairOut`; a patch that names either
+  // (an untyped caller) is not let around those guards.
+  const { compareFn: _ignored, compareOn: _locked, passThrough: _pass, ...asked } = patch;
   return keepCompareFnCoherent(drawablePatch(c, asked));
 }
 
@@ -2523,7 +2529,11 @@ export function canonRows(rows: readonly RowState[]): string {
           // line or two (`compareFn`) and how its compared line draws
           // (`compareStyle`). Each takes its slot, an absent one a `null`, and
           // the tail is cut after the last one present.
-          ...trimNulls([c.compareFn || null, styleEntries(c.compareStyle)]),
+          ...trimNulls([
+            c.compareFn || null,
+            styleEntries(c.compareStyle),
+            c.passThrough === true ? 'pass' : null,
+          ]),
         ]),
       ];
     }),
@@ -2600,7 +2610,31 @@ function withoutLineLock(c: SeriesConfig): SeriesConfig {
   } = c as SeriesConfig & {
     compareWith?: unknown;
   };
+  return keepPassCoherent(rest);
+}
+
+/** `passThrough` only as `true`, and only on a compare: anything else a
+ *  stored or patched config carries is dropped (PR #57 review). */
+function keepPassCoherent(c: SeriesConfig): SeriesConfig {
+  if (!('passThrough' in c)) return c;
+  if (c.passThrough === true && c.derive && isPairOp(c.derive.op)) return c;
+  const { passThrough: _drop, ...rest } = c;
   return rest;
+}
+
+/** A compare's input named for a label: a seated line's own label when one
+ *  computes it, else its column's name. The fallback when `pairLabel` cannot
+ *  read the compare as two parts (a compare of a compare). */
+function inputLabel(scope: EditScope, input: DeriveInput): string {
+  const column =
+    typeof input === 'string'
+      ? input
+      : isPickedInput(input)
+        ? `${deriveId(input.from)}#${input.output}`
+        : deriveId(input);
+  return (
+    flatConfigs(scope.rows).find((c) => c.column === column)?.label ?? columnLabel(scope, column)
+  );
 }
 
 // --- the machine -------------------------------------------------------------
@@ -2795,6 +2829,23 @@ export const terminalMachine = setup({
       // Clearing is always allowed: a function persisted on something that
       // can no longer carry one must still be removable.
       return event.fn === null || (isPairOp(event.fn) && compareFnAllowed(target));
+    },
+    canSetPairOut: ({ context, event }) => {
+      if (event.type !== 'series.setPairOut') return false;
+      const target = flatConfigs(context.rows).find((c) => c.id === event.id);
+      if (!target?.derive || !isPairOp(target.derive.op)) return false;
+      if (event.out === 'none') return true;
+      if (!isPairOp(event.out) || event.out === target.derive.op) return isPairOp(event.out);
+      // A new function moves the compare's unit (a diff of `%` reads `%`, a
+      // ratio reads none), so it is gated like every other re-spec: the whole
+      // propagation, and no shared axis left holding two units (PR #57 review).
+      const next = propagateRespec(
+        flatConfigs(context.rows),
+        target.id,
+        { derive: { ...target.derive, op: event.out }, label: target.label },
+        unitOfColumn(context),
+      );
+      return next !== null && unitsStayCoherent(context.rows, next);
     },
     canSetSourceLock: ({ event }) => {
       if (event.type !== 'source.setLock') return false;
@@ -3316,6 +3367,36 @@ export const terminalMachine = setup({
         return pruneEmptied(context.rows, mapped);
       },
     }),
+    setPairOut: assign({
+      rows: ({ context, event }) => {
+        if (event.type !== 'series.setPairOut') return context.rows;
+        const target = flatConfigs(context.rows).find((c) => c.id === event.id);
+        if (!target?.derive) return context.rows;
+        // The flag first: set for Pass through, REMOVED otherwise, so a
+        // cleared config persists like one that never had it.
+        const flagged = context.rows.map((r) => ({
+          ...r,
+          configs: r.configs.map((c) => {
+            if (c.id !== event.id) return c;
+            const { passThrough: _drop, ...rest } = c;
+            return event.out === 'none' ? { ...rest, passThrough: true as const } : rest;
+          }),
+        }));
+        if (event.out === 'none' || event.out === target.derive.op) return flagged;
+        // A new function: the spread is re-specced like a study's period, and
+        // everything built on it follows.
+        const derive: DeriveSpec = { ...target.derive, op: event.out };
+        return applyRespec({ ...context, rows: flagged }, target.id, {
+          derive,
+          label:
+            pairLabel(context, derive) ??
+            PAIR_LABEL[event.out](
+              inputLabel(context, derive.inputs[0]!),
+              inputLabel(context, derive.inputs[1]!),
+            ),
+        });
+      },
+    }),
     setCompareFn: assign({
       rows: ({ context, event }) => {
         if (event.type !== 'series.setCompareFn') return context.rows;
@@ -3829,6 +3910,7 @@ export const terminalMachine = setup({
     'series.remove': { actions: 'removeSeries' },
     'series.patch': { actions: 'patchSeries' },
     'series.setCompareFn': { guard: 'canSetCompareFn', actions: 'setCompareFn' },
+    'series.setPairOut': { guard: 'canSetPairOut', actions: 'setPairOut' },
     'source.setLock': { guard: 'canSetSourceLock', actions: 'setSourceLock' },
     'series.toggleVisible': { actions: 'toggleVisible' },
     'group.toggleVisible': { actions: 'toggleGroupVisible' },
