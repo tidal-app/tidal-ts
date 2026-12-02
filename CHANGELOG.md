@@ -14,9 +14,11 @@ still passes through).
 - **`series.setPairOut { id, out }`** (terminal) and **`useSetPairOut()`**:
   `'none'` sets Pass through; a function clears it and, when it differs,
   re-specs the compare and everything built on it (as a study's period
-  does), relabelled. Refused for anything that is not a compare, or a
-  function its dependents cannot take. `passThrough` is part of a preset's
-  look.
+  does), relabelled. Refused for anything that is not a compare, for a
+  function its dependents cannot take, and for one that would leave a shared
+  axis holding two units. `passThrough` is part of a preset's look; a patch
+  cannot set it, and a stored value other than `true`, or one on anything
+  but a compare, is dropped.
 
 ## 0.32.0 — 2026-12-02
 

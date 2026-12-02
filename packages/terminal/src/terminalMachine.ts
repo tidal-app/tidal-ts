@@ -1623,9 +1623,10 @@ export function dataColumnsAllowed(
  * presentation field: a patch may not rewrite which config a study is on.
  */
 function coherentPatch(c: SeriesConfig, patch: Partial<SeriesConfig>): SeriesConfig {
-  // `compareFn` is set only through `series.setCompareFn` and its guard; a
-  // patch that names it (an untyped caller) is not let around that guard.
-  const { compareFn: _ignored, compareOn: _locked, ...asked } = patch;
+  // `compareFn` is set only through `series.setCompareFn` and its guard, and
+  // `passThrough` only through `series.setPairOut`; a patch that names either
+  // (an untyped caller) is not let around those guards.
+  const { compareFn: _ignored, compareOn: _locked, passThrough: _pass, ...asked } = patch;
   return keepCompareFnCoherent(drawablePatch(c, asked));
 }
 
@@ -2531,7 +2532,7 @@ export function canonRows(rows: readonly RowState[]): string {
           ...trimNulls([
             c.compareFn || null,
             styleEntries(c.compareStyle),
-            c.passThrough ? 'pass' : null,
+            c.passThrough === true ? 'pass' : null,
           ]),
         ]),
       ];
@@ -2609,7 +2610,31 @@ function withoutLineLock(c: SeriesConfig): SeriesConfig {
   } = c as SeriesConfig & {
     compareWith?: unknown;
   };
+  return keepPassCoherent(rest);
+}
+
+/** `passThrough` only as `true`, and only on a compare: anything else a
+ *  stored or patched config carries is dropped (PR #57 review). */
+function keepPassCoherent(c: SeriesConfig): SeriesConfig {
+  if (!('passThrough' in c)) return c;
+  if (c.passThrough === true && c.derive && isPairOp(c.derive.op)) return c;
+  const { passThrough: _drop, ...rest } = c;
   return rest;
+}
+
+/** A compare's input named for a label: a seated line's own label when one
+ *  computes it, else its column's name. The fallback when `pairLabel` cannot
+ *  read the compare as two parts (a compare of a compare). */
+function inputLabel(scope: EditScope, input: DeriveInput): string {
+  const column =
+    typeof input === 'string'
+      ? input
+      : isPickedInput(input)
+        ? `${deriveId(input.from)}#${input.output}`
+        : deriveId(input);
+  return (
+    flatConfigs(scope.rows).find((c) => c.column === column)?.label ?? columnLabel(scope, column)
+  );
 }
 
 // --- the machine -------------------------------------------------------------
@@ -2811,14 +2836,16 @@ export const terminalMachine = setup({
       if (!target?.derive || !isPairOp(target.derive.op)) return false;
       if (event.out === 'none') return true;
       if (!isPairOp(event.out) || event.out === target.derive.op) return isPairOp(event.out);
-      return (
-        propagateRespec(
-          flatConfigs(context.rows),
-          target.id,
-          { derive: { ...target.derive, op: event.out }, label: target.label },
-          unitOfColumn(context),
-        ) != null
+      // A new function moves the compare's unit (a diff of `%` reads `%`, a
+      // ratio reads none), so it is gated like every other re-spec: the whole
+      // propagation, and no shared axis left holding two units (PR #57 review).
+      const next = propagateRespec(
+        flatConfigs(context.rows),
+        target.id,
+        { derive: { ...target.derive, op: event.out }, label: target.label },
+        unitOfColumn(context),
       );
+      return next !== null && unitsStayCoherent(context.rows, next);
     },
     canSetSourceLock: ({ event }) => {
       if (event.type !== 'source.setLock') return false;
@@ -3361,7 +3388,12 @@ export const terminalMachine = setup({
         const derive: DeriveSpec = { ...target.derive, op: event.out };
         return applyRespec({ ...context, rows: flagged }, target.id, {
           derive,
-          label: pairLabel(context, derive) ?? target.label,
+          label:
+            pairLabel(context, derive) ??
+            PAIR_LABEL[event.out](
+              inputLabel(context, derive.inputs[0]!),
+              inputLabel(context, derive.inputs[1]!),
+            ),
         });
       },
     }),

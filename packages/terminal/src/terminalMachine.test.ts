@@ -4230,4 +4230,69 @@ describe("series.setPairOut: a compare's Out", () => {
     actor.send({ type: 'series.setPairOut', id: idOf('iv21'), out: 'none' });
     expect(ctx().rows).toBe(before);
   });
+
+  it('refuses a function that would leave a shared axis holding two units', () => {
+    const { actor, ctx, idOf, leg } = start();
+    actor.send({
+      type: 'series.addPair',
+      a: { metricId: leg('iv21') },
+      b: { metricId: leg('iv63') },
+      op: 'diff',
+    });
+    const id = idOf('p1:diff(iv21+iv63;)');
+    // Put the spread (still in %) on iv21's scale.
+    actor.send({ type: 'axis.swapSide', memberId: idOf('iv21') });
+    actor.send({ type: 'axis.toggleLink', id });
+    expect(find(ctx, id).axisGroup).toBeUndefined();
+    // A ratio has no unit, so it cannot share iv21's % scale: refused.
+    const before = ctx().rows;
+    actor.send({ type: 'series.setPairOut', id, out: 'ratio' });
+    expect(ctx().rows).toBe(before);
+    // Pass through keeps the function, so nothing about the axis changes.
+    actor.send({ type: 'series.setPairOut', id, out: 'none' });
+    expect(find(ctx, id).passThrough).toBe(true);
+  });
+
+  it('a compare built on a compare keeps a readable name when its function changes', () => {
+    const { actor, ctx, id } = pair();
+    actor.send({
+      type: 'series.addPair',
+      a: { metricId: id },
+      b: { metricId: 'iv63' },
+      op: 'ratio',
+    });
+    const outer = ctx()
+      .rows.flatMap((r) => r.configs)
+      .find((c) => c.derive?.op === 'ratio' && c.id !== id)!;
+    actor.send({ type: 'series.setPairOut', id: outer.id, out: 'diff' });
+    const label = find(ctx, outer.id).label;
+    expect(label).toContain(find(ctx, id).label);
+    expect(label).not.toMatch(/undefined|p1:/);
+  });
+
+  it('a patch cannot set the flag', () => {
+    const { actor, ctx, id } = pair();
+    actor.send({
+      type: 'series.patch',
+      id,
+      patch: { passThrough: true } as Partial<SeriesConfig>,
+    });
+    expect('passThrough' in find(ctx, id)).toBe(false);
+  });
+
+  it('drops a stored flag on anything that is not a compare', () => {
+    const rows = initialRows();
+    rows[0]!.configs = [cfg('iv21', { passThrough: true } as Partial<SeriesConfig>)];
+    const { ctx } = start(rows);
+    expect('passThrough' in ctx().rows[0]!.configs[0]!).toBe(false);
+  });
+
+  it('Pass through reads as a different look', () => {
+    const { actor, ctx, id } = pair();
+    const fn = canonRows(ctx().rows);
+    actor.send({ type: 'series.setPairOut', id, out: 'none' });
+    expect(canonRows(ctx().rows)).not.toBe(fn);
+    actor.send({ type: 'series.setPairOut', id, out: 'ratio' });
+    expect(canonRows(ctx().rows)).toBe(fn);
+  });
 });
