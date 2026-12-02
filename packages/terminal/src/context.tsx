@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { createActorContext } from '@xstate/react';
 import type { InspectionEvent, Observer } from 'xstate';
 import type { DeriveOp, PairOp } from '@tidal-ts/core';
-import type { AxisRange, CompareWith, PairLensOp, SeriesConfig } from '@tidal-ts/chart';
+import type { AxisRange, PairLensOp, SeriesConfig } from '@tidal-ts/chart';
 import {
   activeSlot,
   terminalMachine,
@@ -11,6 +11,7 @@ import {
   type PresetSet,
   type PresetStorage,
   type RowState,
+  type SourceLocks,
   type TerminalPreset,
 } from './terminalMachine.js';
 
@@ -23,6 +24,9 @@ const TerminalContext = createActorContext(terminalMachine);
 
 export interface TerminalProviderProps {
   initialRows: RowState[];
+  /** The source locks to start with — the stored active preset's, on a
+   *  reload. Read once, at mount. */
+  initialSourceLocks?: SourceLocks;
   catalog: readonly MetricEntry[];
   storage: PresetStorage;
   /** The colour KEYS the host offers a new series, in the order to hand them
@@ -47,6 +51,7 @@ export interface TerminalProviderProps {
 
 export function TerminalProvider({
   initialRows,
+  initialSourceLocks,
   catalog,
   storage,
   palette,
@@ -60,6 +65,7 @@ export function TerminalProvider({
       options={{
         input: {
           initialRows,
+          ...(initialSourceLocks ? { initialSourceLocks } : {}),
           catalog,
           storage,
           ...(palette ? { palette } : {}),
@@ -134,10 +140,11 @@ export function usePresetSaved(): boolean[] {
 }
 
 /** The active slot of the showing set — the saved slot whose rows deep-equal
- *  the live rows — or null (a custom state). Derived, not stored. */
+ *  the live rows and source locks — or null (a custom state). Derived, not
+ *  stored. */
 export function useActiveSlot(): number | null {
   return TerminalContext.useSelector((s) =>
-    activeSlot(s.context.presets[s.context.presetSet], s.context.rows),
+    activeSlot(s.context.presets[s.context.presetSet], s.context.rows, s.context.sourceLocks),
   );
 }
 
@@ -206,21 +213,17 @@ export function useSetCompareFn(): (id: string, fn: PairOp | null) => void {
   );
 }
 
-/** Wire a compare's other side by hand, or `null` for automatic. */
-export function useSetCompareWith(): (id: string, other: CompareWith | null) => void {
-  const ref = TerminalContext.useActorRef();
-  return useCallback(
-    (id: string, other: CompareWith | null) =>
-      ref.send({ type: 'series.setCompareWith', id, with: other }),
-    [ref],
-  );
+/** Each data source's locked comparison symbol, by source key. */
+export function useSourceLocks(): SourceLocks {
+  return TerminalContext.useSelector((s) => s.context.sourceLocks);
 }
 
-/** Lock a compare's other side to a symbol, or `null` for the comparison. */
-export function useSetCompareOn(): (id: string, symbol: string | null) => void {
+/** Lock a data source's comparison side to a symbol, or `null` to read the
+ *  bar's comparison again. */
+export function useSetSourceLock(): (source: string, symbol: string | null) => void {
   const ref = TerminalContext.useActorRef();
   return useCallback(
-    (id: string, symbol: string | null) => ref.send({ type: 'series.setCompareOn', id, symbol }),
+    (source: string, symbol: string | null) => ref.send({ type: 'source.setLock', source, symbol }),
     [ref],
   );
 }

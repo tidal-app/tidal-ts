@@ -11,6 +11,7 @@ import {
 import { deriveId, isPairOp, opParams, studyPick, type DeriveSpec } from '@tidal-ts/core';
 import {
   activeSlot,
+  validLocks,
   outputAllowed,
   inputAllowed,
   dataColumnsAllowed,
@@ -1868,16 +1869,10 @@ describe('canonRows: how a metric reads under a comparison', () => {
       );
     expect(tail({})).toEqual([]);
     expect(tail({ compareFn: 'ratio' })).toEqual(['ratio']);
-    expect(tail({ compareOn: 'SPY' })).toEqual([null, null, 'SPY']);
-    expect(tail({ compareFn: 'ratio', compareOn: 'SPY' })).toEqual(['ratio', null, 'SPY']);
-    const w = { id: 'seed:iv21', side: 'comparison' as const };
-    expect(tail({ compareWith: w })).toEqual([null, ['iv21', 'comparison']]);
-    expect(tail({ compareFn: 'ratio', compareWith: w })).toEqual(['ratio', ['iv21', 'comparison']]);
-    expect(tail({ compareWith: w, compareOn: 'SPY' })).toEqual([
-      null,
-      ['iv21', 'comparison'],
-      'SPY',
-    ]);
+    // A line's lock is stamped by the host from its source; it is no part of
+    // the row's hash (the source locks are, beside it).
+    expect(tail({ compareOn: 'SPY' })).toEqual([]);
+    expect(tail({ compareFn: 'ratio', compareOn: 'SPY' })).toEqual(['ratio']);
   });
 
   it("separates a compared line's own style, key order aside", () => {
@@ -3851,256 +3846,60 @@ describe("a study's colour follows its parent's", () => {
   });
 });
 
-describe('a hand-wired compare (series.setCompareWith)', () => {
-  it('wires the other side, a preset tells it apart, and null makes it automatic', () => {
-    const { actor, ctx, idOf } = start();
-    const iv = idOf('iv21');
-    const px = idOf('close');
-    const before = canonRows(ctx().rows);
-    actor.send({ type: 'series.setCompareWith', id: iv, with: { id: px, side: 'primary' } });
-    expect(find(ctx, 'iv21').compareWith).toEqual({ id: px, side: 'primary' });
-    const wired = canonRows(ctx().rows);
-    expect(wired).not.toBe(before);
-    // The side is part of it too.
-    actor.send({ type: 'series.setCompareWith', id: iv, with: { id: px, side: 'comparison' } });
-    expect(canonRows(ctx().rows)).not.toBe(wired);
-    actor.send({ type: 'series.setCompareWith', id: iv, with: null });
-    expect('compareWith' in find(ctx, 'iv21')).toBe(false);
-    expect(canonRows(ctx().rows)).toBe(before);
+describe("a data source's comparison side locked to a symbol (source.setLock)", () => {
+  it('locks and unlocks a source, and only that source', () => {
+    const { actor, ctx } = start();
+    actor.send({ type: 'source.setLock', source: 'price', symbol: 'SPY' });
+    expect(ctx().sourceLocks).toEqual({ price: 'SPY' });
+    actor.send({ type: 'source.setLock', source: 'vol', symbol: 'QQQ' });
+    actor.send({ type: 'source.setLock', source: 'price', symbol: 'DIA' });
+    expect(ctx().sourceLocks).toEqual({ price: 'DIA', vol: 'QQQ' });
+    actor.send({ type: 'source.setLock', source: 'price', symbol: null });
+    expect(ctx().sourceLocks).toEqual({ vol: 'QQQ' });
   });
 
-  it('hashes by what the other side draws, not by its minted id', () => {
-    const { actor, ctx, idOf } = start();
-    actor.send({
-      type: 'series.setCompareWith',
-      id: idOf('iv21'),
-      with: { id: idOf('close'), side: 'primary' },
-    });
-    const rows = ctx().rows;
-    const renamed = rows.map((r) => ({
-      ...r,
-      configs: r.configs.map((c) =>
-        c.id === idOf('close')
-          ? { ...c, id: 'minted-later' }
-          : c.compareWith
-            ? { ...c, compareWith: { ...c.compareWith, id: 'minted-later' } }
-            : c,
-      ),
-    }));
-    expect(canonRows(renamed)).toBe(canonRows(rows));
-  });
-
-  it('refuses itself, a missing config, a study as the metric, and an unknown side', () => {
-    const { actor, ctx, idOf } = start();
-    const iv = idOf('iv21');
-    actor.send({ type: 'series.setCompareWith', id: iv, with: { id: iv, side: 'comparison' } });
-    actor.send({ type: 'series.setCompareWith', id: iv, with: { id: 'nope', side: 'primary' } });
-    actor.send({
-      type: 'series.setCompareWith',
-      id: iv,
-      with: { id: idOf('close'), side: 'elsewhere' as never },
-    });
-    expect('compareWith' in find(ctx, 'iv21')).toBe(false);
-    actor.send({ type: 'series.addStudy', targetId: iv, op: 'sma', period: 20 });
-    const sma = idOf(deriveId(SMA20));
-    actor.send({ type: 'series.setCompareWith', id: sma, with: { id: iv, side: 'primary' } });
-    expect('compareWith' in find(ctx, deriveId(SMA20))).toBe(false);
-    // …but a study is a fine OTHER side: price against its own SMA.
-    actor.send({ type: 'series.setCompareWith', id: iv, with: { id: sma, side: 'primary' } });
-    expect(find(ctx, 'iv21').compareWith).toEqual({ id: sma, side: 'primary' });
-  });
-
-  it('is not set by a patch', () => {
-    const { actor, ctx, idOf } = start();
-    actor.send({
-      type: 'series.patch',
-      id: idOf('iv21'),
-      patch: { compareWith: { id: idOf('close'), side: 'primary' } } as never,
-    });
-    expect('compareWith' in find(ctx, 'iv21')).toBe(false);
-  });
-
-  it('goes back to automatic when its other side is removed', () => {
-    const { actor, ctx, idOf } = start();
-    const px = idOf('close');
-    actor.send({
-      type: 'series.setCompareWith',
-      id: idOf('iv21'),
-      with: { id: px, side: 'primary' },
-    });
-    actor.send({ type: 'series.remove', id: px });
-    expect('compareWith' in find(ctx, 'iv21')).toBe(false);
-  });
-
-  it('wires ONE line of a config that draws several, by its output name', () => {
-    const { actor, ctx, idOf } = start();
-    const px = idOf('close');
-    actor.send({ type: 'series.addStudy', targetId: idOf('iv21'), op: 'bollinger', period: 20 });
-    const band = { op: 'bollinger' as const, inputs: ['iv21'], params: { period: 20, stdDev: 2 } };
-    const bb = idOf(deriveId(band));
-    // Several lines and no output named: refused.
-    actor.send({ type: 'series.setCompareWith', id: px, with: { id: bb, side: 'primary' } });
-    expect('compareWith' in find(ctx, 'close')).toBe(false);
-    // A name it does not draw: refused.
-    actor.send({
-      type: 'series.setCompareWith',
-      id: px,
-      with: { id: bb, side: 'primary', output: 'Nonesuch' },
-    });
-    expect('compareWith' in find(ctx, 'close')).toBe(false);
-    actor.send({
-      type: 'series.setCompareWith',
-      id: px,
-      with: { id: bb, side: 'primary', output: 'Upper' },
-    });
-    expect(find(ctx, 'close').compareWith).toEqual({ id: bb, side: 'primary', output: 'Upper' });
-    // A preset tells the lines apart.
-    const upper = canonRows(ctx().rows);
-    actor.send({
-      type: 'series.setCompareWith',
-      id: px,
-      with: { id: bb, side: 'primary', output: 'Lower' },
-    });
-    expect(canonRows(ctx().rows)).not.toBe(upper);
-  });
-
-  it('a column of a data node drawing several, and drops it when that column goes', () => {
-    const { actor, ctx, idOf } = start();
-    const px = idOf('close');
-    const iv = idOf('iv21');
-    actor.send({ type: 'series.setDataColumns', id: px, columns: ['open', 'close'] });
-    actor.send({
-      type: 'series.setCompareWith',
-      id: iv,
-      with: { id: px, side: 'primary', output: 'open' },
-    });
-    expect(find(ctx, 'iv21').compareWith).toEqual({ id: px, side: 'primary', output: 'open' });
-    // Back to one line, `close`: there is no `open` line to read any more…
-    actor.send({ type: 'series.setDataColumns', id: px, columns: ['close'] });
-    expect('compareWith' in find(ctx, 'iv21')).toBe(false);
-  });
-
-  it('a wiring on a column survives the data node going back to that one column', () => {
-    const { actor, ctx, idOf } = start();
-    const px = idOf('close');
-    const iv = idOf('iv21');
-    actor.send({ type: 'series.setDataColumns', id: px, columns: ['open', 'close'] });
-    const onClose = { id: px, side: 'primary' as const, output: 'close' };
-    actor.send({ type: 'series.setCompareWith', id: iv, with: onClose });
-    actor.send({ type: 'series.setDataColumns', id: px, columns: ['close'] });
-    expect(find(ctx, 'iv21').compareWith).toEqual(onClose);
-  });
-
-  it('refuses a line named on a config with one line, and an empty name', () => {
-    const { actor, ctx, idOf } = start();
-    const iv = idOf('iv21');
-    const hv = { id: idOf('close'), side: 'primary' as const };
-    actor.send({ type: 'series.setCompareWith', id: iv, with: { ...hv, output: 'Upper' } });
-    actor.send({ type: 'series.setCompareWith', id: iv, with: { ...hv, output: '' } });
-    expect('compareWith' in find(ctx, 'iv21')).toBe(false);
-  });
-
-  // PR #48 review: the other side can stop being one line after it is wired.
-  it('goes back to automatic when its other side joins a pair as a leg', () => {
-    const { actor, ctx, idOf, leg } = start();
-    const px = idOf('close');
-    const iv = idOf('iv21');
-    actor.send({ type: 'series.setCompareWith', id: px, with: { id: iv, side: 'primary' } });
-    expect(find(ctx, 'close').compareWith).toEqual({ id: iv, side: 'primary' });
-    actor.send({
-      type: 'series.addPair',
-      a: { metricId: leg('iv63') },
-      b: { metricId: leg('iv21') },
-      op: 'none',
-    });
-    expect(find(ctx, 'iv21').group).toBeDefined();
-    expect('compareWith' in find(ctx, 'close')).toBe(false);
-    // …so removing the pair leaves nothing pointing at the removed leg.
-    actor.send({ type: 'group.remove', groupId: find(ctx, 'iv21').group!.id });
-    expect('compareWith' in find(ctx, 'close')).toBe(false);
-  });
-
-  it('goes back to automatic when its other side starts drawing several columns', () => {
-    const { actor, ctx, idOf } = start();
-    const px = idOf('close');
-    actor.send({
-      type: 'series.setCompareWith',
-      id: idOf('iv21'),
-      with: { id: px, side: 'primary' },
-    });
-    actor.send({ type: 'series.setDataColumns', id: px, columns: ['low'] });
-    // Still one line: the wiring holds.
-    expect(find(ctx, 'iv21').compareWith).toEqual({ id: px, side: 'primary' });
-    actor.send({ type: 'series.setDataColumns', id: px, columns: ['open', 'close'] });
-    expect('compareWith' in find(ctx, 'iv21')).toBe(false);
-  });
-});
-
-describe('a compare locked to a symbol (series.setCompareOn)', () => {
-  it('locks and unlocks, and a preset tells them apart', () => {
-    const { actor, ctx, idOf } = start();
-    const iv = idOf('iv21');
-    const before = canonRows(ctx().rows);
-    actor.send({ type: 'series.setCompareOn', id: iv, symbol: 'SPY' });
-    expect(find(ctx, 'iv21').compareOn).toBe('SPY');
-    const spy = canonRows(ctx().rows);
-    expect(spy).not.toBe(before);
-    actor.send({ type: 'series.setCompareOn', id: iv, symbol: 'QQQ' });
-    // The symbol is part of the look: a preset carries it.
-    expect(canonRows(ctx().rows)).not.toBe(spy);
-    actor.send({ type: 'series.setCompareOn', id: iv, symbol: null });
-    expect('compareOn' in find(ctx, 'iv21')).toBe(false);
-    expect(canonRows(ctx().rows)).toBe(before);
-  });
-
-  it('hashes apart from a function or a wiring in the same place', () => {
-    const { actor, ctx, idOf } = start();
-    const iv = idOf('iv21');
-    actor.send({ type: 'series.setCompareFn', id: iv, fn: 'ratio' });
-    actor.send({ type: 'series.setCompareOn', id: iv, symbol: 'SPY' });
-    const fnAndLock = canonRows(ctx().rows);
-    actor.send({ type: 'series.setCompareFn', id: iv, fn: null });
-    expect(canonRows(ctx().rows)).not.toBe(fnAndLock);
-    const json = JSON.parse(canonRows(ctx().rows));
-    const row = json[0][1].find((c: unknown[]) => c[0] === 'iv21');
-    // Function slot, wiring slot, then the symbol.
-    expect(row.slice(23)).toEqual([null, null, 'SPY']);
-  });
-
-  it('refuses a name that would break the column prefix, and a study', () => {
-    const { actor, ctx, idOf } = start();
-    const iv = idOf('iv21');
+  it('refuses a name that would break the column prefix, and an empty source', () => {
+    const { actor, ctx } = start();
     for (const bad of ['', 'A_B', 'S P Y', 42 as never])
-      actor.send({ type: 'series.setCompareOn', id: iv, symbol: bad });
-    expect('compareOn' in find(ctx, 'iv21')).toBe(false);
-    actor.send({ type: 'series.addStudy', targetId: iv, op: 'sma', period: 20 });
-    actor.send({ type: 'series.setCompareOn', id: idOf(deriveId(SMA20)), symbol: 'SPY' });
-    expect(find(ctx, deriveId(SMA20)).compareOn).toBeUndefined();
+      actor.send({ type: 'source.setLock', source: 'price', symbol: bad });
+    actor.send({ type: 'source.setLock', source: '', symbol: 'SPY' });
+    expect(ctx().sourceLocks).toEqual({});
   });
 
-  it('is not set by a patch, and is dropped when the metric becomes a leg', () => {
-    const { actor, ctx, idOf, leg } = start();
-    actor.send({ type: 'series.patch', id: idOf('iv21'), patch: { compareOn: 'SPY' } as never });
-    expect('compareOn' in find(ctx, 'iv21')).toBe(false);
-    actor.send({ type: 'series.add', catalogId: 'iv63' });
-    actor.send({ type: 'series.setCompareOn', id: idOf('iv63'), symbol: 'SPY' });
-    expect(find(ctx, 'iv63').compareOn).toBe('SPY');
-    actor.send({
-      type: 'series.addPair',
-      a: { metricId: leg('iv63') },
-      b: { metricId: leg('iv21') },
-      op: 'none',
+  it('a preset carries its locks, and a preset without them unlocks', () => {
+    const { actor, ctx, saved } = start();
+    actor.send({ type: 'preset.save', slot: 0 });
+    expect(saved.at(-1)![0]).not.toHaveProperty('sourceLocks');
+    actor.send({ type: 'source.setLock', source: 'price', symbol: 'SPY' });
+    // The lock is part of the look: the live chart no longer matches slot 0.
+    expect(activeSlot(ctx().presets.plain, ctx().rows, ctx().sourceLocks)).toBeNull();
+    actor.send({ type: 'preset.save', slot: 1 });
+    expect(saved.at(-1)![1]!.sourceLocks).toEqual({ price: 'SPY' });
+    expect(activeSlot(ctx().presets.plain, ctx().rows, ctx().sourceLocks)).toBe(1);
+    actor.send({ type: 'preset.select', slot: 0 });
+    expect(ctx().sourceLocks).toEqual({});
+    actor.send({ type: 'preset.select', slot: 1 });
+    expect(ctx().sourceLocks).toEqual({ price: 'SPY' });
+  });
+
+  it('starts from the locks the host seeds', () => {
+    const { storage } = fakeStorage();
+    const actor = createActor(terminalMachine, {
+      input: {
+        initialRows: initialRows(),
+        initialSourceLocks: { vol: 'SPY' },
+        catalog: CATALOG,
+        storage,
+      },
     });
-    expect('compareOn' in find(ctx, 'iv63')).toBe(false);
+    actor.start();
+    expect(actor.getSnapshot().context.sourceLocks).toEqual({ vol: 'SPY' });
   });
 
-  it('can always be unlocked, even where it could not be set now', () => {
-    const rows: RowState[] = [
-      { id: 'top', height: 0, configs: [cfg('iv21', { style: 'band', compareOn: 'SPY' })] },
-    ];
-    const { actor, ctx, idOf } = start(rows);
-    actor.send({ type: 'series.setCompareOn', id: idOf('iv21'), symbol: null });
-    expect(find(ctx, 'iv21').compareOn).toBeUndefined();
+  it("reads a stored preset's locks, keeping only names the guard would take", () => {
+    expect(validLocks({ price: 'SPY', vol: 'A_B', x: 3, '': 'QQQ' })).toEqual({ price: 'SPY' });
+    expect(validLocks(null)).toEqual({});
+    expect(validLocks(['SPY'])).toEqual({});
   });
 });
 

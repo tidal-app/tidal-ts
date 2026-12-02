@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  compareWithInput,
+  lineInput,
   isStudySeries,
   configBand,
   configColumns,
@@ -863,27 +863,27 @@ describe('a multi-column data node, and a band without its middle', () => {
   });
 });
 
-describe('compareWithInput — what a hand-wired compare reads from the other side', () => {
+describe('lineInput — the input that reads one drawn line of a config', () => {
   const BB: DeriveSpec = { op: 'bollinger', inputs: ['iv21'], params: { period: 20, stdDev: 2 } };
   const SMA: DeriveSpec = { op: 'sma', inputs: ['close'], params: { period: 20 } };
 
   it('one line: its spec or its column, and no output may be named', () => {
-    expect(compareWithInput({ column: 'close', style: 'line' })).toBe('close');
-    expect(compareWithInput({ column: deriveId(SMA), derive: SMA, style: 'line' })).toEqual(SMA);
-    expect(compareWithInput({ column: deriveId(SMA), derive: SMA, style: 'line' }, 'x')).toBeNull();
+    expect(lineInput({ column: 'close', style: 'line' })).toBe('close');
+    expect(lineInput({ column: deriveId(SMA), derive: SMA, style: 'line' })).toEqual(SMA);
+    expect(lineInput({ column: deriveId(SMA), derive: SMA, style: 'line' }, 'x')).toBeNull();
   });
 
   it('a multi-output study: the picked output, and only one it draws', () => {
     const bb = { column: deriveId(BB), derive: BB, style: 'band' as const };
-    expect(compareWithInput(bb)).toBeNull();
-    expect(compareWithInput(bb, 'Upper')).toEqual({ from: BB, output: 'Upper' });
-    expect(compareWithInput(bb, 'Nonesuch')).toBeNull();
+    expect(lineInput(bb)).toBeNull();
+    expect(lineInput(bb, 'Upper')).toEqual({ from: BB, output: 'Upper' });
+    expect(lineInput(bb, 'Nonesuch')).toBeNull();
   });
 
   it('a band hiding its middle does not offer it', () => {
     const bb = { column: deriveId(BB), derive: BB, style: 'band' as const, bandMiddle: false };
-    expect(compareWithInput(bb, 'Upper')).toEqual({ from: BB, output: 'Upper' });
-    expect(compareWithInput(bb, 'Middle')).toBeNull();
+    expect(lineInput(bb, 'Upper')).toEqual({ from: BB, output: 'Upper' });
+    expect(lineInput(bb, 'Middle')).toBeNull();
   });
 
   it('a fanned study: the spec on that output', () => {
@@ -897,18 +897,18 @@ describe('compareWithInput — what a hand-wired compare reads from the other si
       fan: ['Upper', 'Lower'],
       style: 'lines' as const,
     };
-    const lower = compareWithInput(fanned, 'Lower');
+    const lower = lineInput(fanned, 'Lower');
     expect(lower).toEqual(withFanOutput(fanned.derive, 'Lower'));
-    expect(compareWithInput(fanned, 'Middle')).toBeNull();
+    expect(lineInput(fanned, 'Middle')).toBeNull();
   });
 
   it('a data node drawing several columns: the column itself', () => {
     const fan = { column: 'open', fan: ['open', 'close'], style: 'lines' as const };
-    expect(compareWithInput(fan)).toBeNull();
-    expect(compareWithInput(fan, 'close')).toBe('close');
-    expect(compareWithInput(fan, 'high')).toBeNull();
-    expect(compareWithInput(fan, '')).toBeNull();
+    expect(lineInput(fan)).toBeNull();
+    expect(lineInput(fan, 'close')).toBe('close');
+    expect(lineInput(fan, 'high')).toBeNull();
+    expect(lineInput(fan, '')).toBeNull();
     // Back to one column, it still answers to that column's name.
-    expect(compareWithInput({ column: 'close', style: 'line' }, 'close')).toBe('close');
+    expect(lineInput({ column: 'close', style: 'line' }, 'close')).toBe('close');
   });
 });
