@@ -441,6 +441,11 @@ export type TerminalEvent =
    *  refuses. Allowed with no comparison named: the function sleeps until
    *  there is one, and the machine cannot see whether there is. */
   | { type: 'series.setCompareFn'; id: string; fn: PairOp | null }
+  /** Set a compare's Out: a function (re-specs the spread, and everything
+   *  built on it) or `'none'`, Pass through (draws its two inputs;
+   *  {@link SeriesConfig.passThrough}). Refused for anything that is not a
+   *  compare, and for a function the spread's dependents cannot take. */
+  | { type: 'series.setPairOut'; id: string; out: PairLensOp }
   /** Lock a data source's comparison side to a symbol, or `null` to read the
    *  bar's comparison again ({@link TerminalContext.sourceLocks}). Refused for
    *  a name {@link isPinnableSymbol} refuses. */
@@ -2523,7 +2528,11 @@ export function canonRows(rows: readonly RowState[]): string {
           // line or two (`compareFn`) and how its compared line draws
           // (`compareStyle`). Each takes its slot, an absent one a `null`, and
           // the tail is cut after the last one present.
-          ...trimNulls([c.compareFn || null, styleEntries(c.compareStyle)]),
+          ...trimNulls([
+            c.compareFn || null,
+            styleEntries(c.compareStyle),
+            c.passThrough ? 'pass' : null,
+          ]),
         ]),
       ];
     }),
@@ -2795,6 +2804,21 @@ export const terminalMachine = setup({
       // Clearing is always allowed: a function persisted on something that
       // can no longer carry one must still be removable.
       return event.fn === null || (isPairOp(event.fn) && compareFnAllowed(target));
+    },
+    canSetPairOut: ({ context, event }) => {
+      if (event.type !== 'series.setPairOut') return false;
+      const target = flatConfigs(context.rows).find((c) => c.id === event.id);
+      if (!target?.derive || !isPairOp(target.derive.op)) return false;
+      if (event.out === 'none') return true;
+      if (!isPairOp(event.out) || event.out === target.derive.op) return isPairOp(event.out);
+      return (
+        propagateRespec(
+          flatConfigs(context.rows),
+          target.id,
+          { derive: { ...target.derive, op: event.out }, label: target.label },
+          unitOfColumn(context),
+        ) != null
+      );
     },
     canSetSourceLock: ({ event }) => {
       if (event.type !== 'source.setLock') return false;
@@ -3316,6 +3340,31 @@ export const terminalMachine = setup({
         return pruneEmptied(context.rows, mapped);
       },
     }),
+    setPairOut: assign({
+      rows: ({ context, event }) => {
+        if (event.type !== 'series.setPairOut') return context.rows;
+        const target = flatConfigs(context.rows).find((c) => c.id === event.id);
+        if (!target?.derive) return context.rows;
+        // The flag first: set for Pass through, REMOVED otherwise, so a
+        // cleared config persists like one that never had it.
+        const flagged = context.rows.map((r) => ({
+          ...r,
+          configs: r.configs.map((c) => {
+            if (c.id !== event.id) return c;
+            const { passThrough: _drop, ...rest } = c;
+            return event.out === 'none' ? { ...rest, passThrough: true as const } : rest;
+          }),
+        }));
+        if (event.out === 'none' || event.out === target.derive.op) return flagged;
+        // A new function: the spread is re-specced like a study's period, and
+        // everything built on it follows.
+        const derive: DeriveSpec = { ...target.derive, op: event.out };
+        return applyRespec({ ...context, rows: flagged }, target.id, {
+          derive,
+          label: pairLabel(context, derive) ?? target.label,
+        });
+      },
+    }),
     setCompareFn: assign({
       rows: ({ context, event }) => {
         if (event.type !== 'series.setCompareFn') return context.rows;
@@ -3829,6 +3878,7 @@ export const terminalMachine = setup({
     'series.remove': { actions: 'removeSeries' },
     'series.patch': { actions: 'patchSeries' },
     'series.setCompareFn': { guard: 'canSetCompareFn', actions: 'setCompareFn' },
+    'series.setPairOut': { guard: 'canSetPairOut', actions: 'setPairOut' },
     'source.setLock': { guard: 'canSetSourceLock', actions: 'setSourceLock' },
     'series.toggleVisible': { actions: 'toggleVisible' },
     'group.toggleVisible': { actions: 'toggleGroupVisible' },

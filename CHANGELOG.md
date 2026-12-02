@@ -2,6 +2,22 @@
 
 All packages release together on one version.
 
+## 0.33.0 — 2026-12-02
+
+A compare's **Out** can be changed after it is made, Pass through included
+(Peter: a host's "add compare" dialog lists only the functions, but the node
+still passes through).
+
+- **`SeriesConfig.passThrough`** (chart): on a compare, draw its two inputs
+  (A solid, B dashed) instead of the function's one line. The spec keeps its
+  function. The host does the drawing.
+- **`series.setPairOut { id, out }`** (terminal) and **`useSetPairOut()`**:
+  `'none'` sets Pass through; a function clears it and, when it differs,
+  re-specs the compare and everything built on it (as a study's period
+  does), relabelled. Refused for anything that is not a compare, or a
+  function its dependents cannot take. `passThrough` is part of a preset's
+  look.
+
 ## 0.32.0 — 2026-12-02
 
 A compare's two series may come from **two data sources** (a vol line against

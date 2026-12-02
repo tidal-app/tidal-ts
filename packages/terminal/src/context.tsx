@@ -213,6 +213,16 @@ export function useSetCompareFn(): (id: string, fn: PairOp | null) => void {
   );
 }
 
+/** Set a compare's Out: a function, or `'none'` for Pass through
+ *  (`series.setPairOut`). */
+export function useSetPairOut(): (id: string, out: PairLensOp) => void {
+  const ref = TerminalContext.useActorRef();
+  return useCallback(
+    (id: string, out: PairLensOp) => ref.send({ type: 'series.setPairOut', id, out }),
+    [ref],
+  );
+}
+
 /** Each data source's locked comparison symbol, by source key. */
 export function useSourceLocks(): SourceLocks {
   return TerminalContext.useSelector((s) => s.context.sourceLocks);

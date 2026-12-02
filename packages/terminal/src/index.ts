@@ -18,6 +18,7 @@ export {
   useCompareAll,
   useAddStudy,
   useSetCompareFn,
+  useSetPairOut,
   useSourceLocks,
   useSetSourceLock,
   useSetStudyParam,

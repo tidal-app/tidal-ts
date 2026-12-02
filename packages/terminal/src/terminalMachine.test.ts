@@ -4187,3 +4187,47 @@ describe('series.addPair across two data sources', () => {
     expect(ctx().rows).toBe(before);
   });
 });
+
+describe("series.setPairOut: a compare's Out", () => {
+  const pair = () => {
+    const { actor, ctx, leg, idOf } = start();
+    actor.send({
+      type: 'series.addPair',
+      a: { metricId: leg('iv21') },
+      b: { metricId: leg('iv21'), entity: 'compare' },
+      op: 'ratio',
+    });
+    return { actor, ctx, idOf, id: idOf('p1:ratio(iv21+cmp_iv21;)') };
+  };
+  const find = (ctx: () => { rows: RowState[] }, id: string) =>
+    ctx()
+      .rows.flatMap((r) => r.configs)
+      .find((c) => c.id === id)!;
+
+  it('Pass through flags it and keeps the function; a function clears the flag', () => {
+    const { actor, ctx, id } = pair();
+    actor.send({ type: 'series.setPairOut', id, out: 'none' });
+    expect(find(ctx, id).passThrough).toBe(true);
+    expect(find(ctx, id).derive!.op).toBe('ratio');
+    actor.send({ type: 'series.setPairOut', id, out: 'ratio' });
+    expect('passThrough' in find(ctx, id)).toBe(false);
+  });
+
+  it('another function re-specs the compare and what is built on it', () => {
+    const { actor, ctx, id, idOf } = pair();
+    actor.send({ type: 'series.addStudy', targetId: id, op: 'sma', period: 20 });
+    actor.send({ type: 'series.setPairOut', id, out: 'diff' });
+    const c = find(ctx, id);
+    expect(c.derive!.op).toBe('diff');
+    expect(c.column).toBe('p1:diff(iv21+cmp_iv21;)');
+    expect(c.label).toMatch(/−|-/);
+    expect(idOf('p1:sma(p1:diff(iv21+cmp_iv21;);period=20)')).not.toMatch(/^no-config/);
+  });
+
+  it('refuses anything that is not a compare', () => {
+    const { actor, ctx, idOf } = pair();
+    const before = ctx().rows;
+    actor.send({ type: 'series.setPairOut', id: idOf('iv21'), out: 'none' });
+    expect(ctx().rows).toBe(before);
+  });
+});
