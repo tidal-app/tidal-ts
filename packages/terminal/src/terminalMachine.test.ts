@@ -989,7 +989,7 @@ describe('series.addPair (TDL-PAIR)', () => {
     expect(diff.unit).toBe('%');
   });
 
-  it('guards: legs must exist, differ, share a source — and a second copy is allowed', () => {
+  it('guards: legs must exist and differ — and a second copy is allowed', () => {
     const { actor, cols, leg } = start();
     actor.send({ type: 'series.add', catalogId: 'iv63' });
     const before = cols();
@@ -1006,14 +1006,7 @@ describe('series.addPair (TDL-PAIR)', () => {
       b: { metricId: leg('nope') },
       op: 'ratio',
     }); // missing leg
-    // Cross-source: iv63 reads `vol`, price reads `price` — the fold runs per
-    // series, so the pair can't be computed (needs the join step; Tidal's pairs plan).
-    actor.send({
-      type: 'series.addPair',
-      a: { metricId: leg('iv63') },
-      b: { metricId: leg('price') },
-      op: 'ratio',
-    });
+    // (Two sources may meet now — see 'series.addPair across two data sources'.)
     expect(cols()).toEqual(before);
 
     actor.send({
@@ -4127,5 +4120,48 @@ describe('a compare function on a metric (series.setCompareFn)', () => {
       fn: 'sma' as unknown as 'ratio',
     });
     expect(find(fresh.ctx, 'iv21').compareFn).toBeUndefined();
+  });
+});
+
+describe('series.addPair across two data sources', () => {
+  const spreadOf = (ctx: () => { rows: RowState[] }) =>
+    ctx()
+      .rows.flatMap((r) => r.configs)
+      .find((c) => c.derive?.op === 'ratio');
+
+  it("folds on A's source, reading B's columns under its source prefix", () => {
+    const { actor, ctx, leg } = start();
+    actor.send({
+      type: 'series.addPair',
+      a: { metricId: leg('iv21') },
+      b: { metricId: leg('price') },
+      op: 'ratio',
+    });
+    const spread = spreadOf(ctx)!;
+    expect(spread.source).toBe('vol');
+    expect(spread.derive!.inputs).toEqual(['iv21', '~price_close']);
+  });
+
+  it('a symbol prefix goes in front of the source prefix', () => {
+    const { actor, ctx, leg } = start();
+    actor.send({
+      type: 'series.addPair',
+      a: { metricId: leg('iv21') },
+      b: { metricId: leg('price'), entity: 'compare', symbol: 'SPY' },
+      op: 'ratio',
+    });
+    expect(spreadOf(ctx)!.derive!.inputs).toEqual(['iv21', 'cmp_@SPY_~price_close']);
+  });
+
+  it("refuses two sources unjoined: each line is its own source's", () => {
+    const { actor, ctx, leg } = start();
+    const before = ctx().rows;
+    actor.send({
+      type: 'series.addPair',
+      a: { metricId: leg('iv21') },
+      b: { metricId: leg('price') },
+      op: 'none',
+    });
+    expect(ctx().rows).toBe(before);
   });
 });

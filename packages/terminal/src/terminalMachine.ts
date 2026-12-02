@@ -5,6 +5,8 @@ import {
   pinnedPrefix,
   pinnedSymbolsOf,
   underPrefix,
+  sourcePrefix,
+  isSourceKey,
   stripOtherSymbol,
   hasPairOp,
   usesCompare,
@@ -1222,7 +1224,14 @@ const unitOfColumn = (scope: EditScope) => columnUnits(scope.catalog, flatConfig
  *  decorated label the spread reads by. Order matters: the study wraps the
  *  metric, then the compare rebind rewrites the LEAVES — so a compare-bound
  *  studied leg computes the study over the compare columns. */
-const boundLeg = (leg: PairLeg, input: PairLegInput): { graph: DeriveInput; label: string } => {
+const boundLeg = (
+  leg: PairLeg,
+  input: PairLegInput,
+  /** The data source the compare is folded on (leg A's). A leg of ANOTHER
+   *  source reads its columns joined onto that one's rows (`~vol_iv21`); a
+   *  study in it runs on those rows, as every compare does. */
+  home: string = leg.source,
+): { graph: DeriveInput; label: string } => {
   // A multi-output leg (a band) reads its PRIMARY output, picked, exactly as a
   // study of it does — nested bare it read whichever output was declared first,
   // so `Donchian − Price` was silently the TOP edge minus the price.
@@ -1232,6 +1241,10 @@ const boundLeg = (leg: PairLeg, input: PairLegInput): { graph: DeriveInput; labe
     graph = { op: input.study.op, params: { period: input.study.period }, inputs: [graph] };
     label = `${label} · ${input.study.op.toUpperCase()}(${input.study.period})`;
   }
+  // The source prefix goes on first: a symbol's prefix then lands in front of
+  // it (`cmp_@SPY_~vol_iv21`), the order the fold's join reads.
+  if (leg.source && home && leg.source !== home)
+    graph = underPrefix(graph, sourcePrefix(leg.source));
   if (input.entity === 'compare' && input.symbol) {
     // A PINNED leg names its ticker: it does not follow the bar.
     graph = underPrefix(graph, pinnedPrefix(input.symbol));
@@ -1248,7 +1261,10 @@ const boundLeg = (leg: PairLeg, input: PairLegInput): { graph: DeriveInput; labe
 /** The spec a pair induces — a two-input node whose legs are bound graph
  *  inputs (raw columns, nested leg specs, per-leg studies, compare rebinds). */
 const pairSpec = (a: PairLeg, aIn: PairLegInput, b: PairLeg, bIn: PairLegInput, op: PairOp) => {
-  const spec: DeriveSpec = { op, inputs: [boundLeg(a, aIn).graph, boundLeg(b, bIn).graph] };
+  const spec: DeriveSpec = {
+    op,
+    inputs: [boundLeg(a, aIn).graph, boundLeg(b, bIn, a.source).graph],
+  };
   return spec;
 };
 
@@ -1286,7 +1302,7 @@ function pairConfig(
   spreadColor?: string,
 ): SeriesConfig {
   const la = boundLeg(a, aIn);
-  const lb = boundLeg(b, bIn);
+  const lb = boundLeg(b, bIn, a.source);
   const derive: DeriveSpec = { op, inputs: [la.graph, lb.graph] };
   return {
     id,
@@ -2676,10 +2692,9 @@ export const terminalMachine = setup({
       // 2026-09-28: "It's up to them to make it make sense, not us").
       return isValidSpec(spec);
     },
-    // A pair may be added if both legs exist, differ, and read the SAME data
-    // source — the derive fold runs per series, so both columns must live on
-    // one series (cross-source/cross-entity pairs need the join step; see
-    // Tidal's pairs plan). The spread arrives UNLINKED (its own axis), so there is
+    // A pair may be added if both legs exist and differ. Legs of two data
+    // sources meet on A's: B's columns are read under a source prefix, which
+    // the fold joins onto A's rows. The spread arrives UNLINKED (its own axis), so there is
     // no unit gate — only a target row must exist. The same spec may already be
     // on the chart (`TDL-CMPDUP`).
     canAddPair: ({ context, event }) => {
@@ -2687,7 +2702,14 @@ export const terminalMachine = setup({
       const a = resolveLeg(context, event.a.metricId);
       const b = resolveLeg(context, event.b.metricId);
       if (!a || !b) return false;
-      if (a.source !== b.source) return false;
+      // Two sources meet in one compare, folded on A's (B's columns joined
+      // onto A's rows), when both are named sources a column prefix can carry.
+      // Not unjoined: two lines of two sources are each their own source's.
+      if (
+        a.source !== b.source &&
+        (event.op === 'none' || !isSourceKey(a.source) || !isSourceKey(b.source))
+      )
+        return false;
       // A pinned leg names a symbol a column prefix can carry, and only on
       // the comparison side.
       for (const leg of [event.a, event.b])

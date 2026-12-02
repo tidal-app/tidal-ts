@@ -2,6 +2,20 @@
 
 All packages release together on one version.
 
+## 0.32.0 — 2026-12-02
+
+A compare's two series may come from **two data sources** (a vol line against
+a price line).
+
+- **`series.addPair`** (terminal) no longer refuses legs of different
+  sources. The compare is folded on leg A's source, and leg B reads its
+  columns under that source's prefix (`~price_close`), which the fold joins
+  onto A's rows; a symbol's prefix goes in front (`cmp_@SPY_~price_close`).
+  A study in leg B runs on A's rows, as every compare does, so a host whose
+  two sources arrive at different grains should not offer a windowed study
+  there. Still refused: an unjoined pair across sources (each line belongs
+  on its own source), and a source name a prefix cannot carry.
+
 ## 0.31.0 — 2026-12-02
 
 A compare can read one of its two series on a **fixed ticker**, for a host's
