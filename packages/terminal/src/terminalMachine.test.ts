@@ -1071,6 +1071,36 @@ describe('series.addPair with a compare-bound B leg (TDL-PAIR stage 1)', () => {
   });
 });
 
+describe('series.addPair with a leg PINNED to a symbol', () => {
+  it('reads the leg on that symbol, studies included, and names it', () => {
+    const { actor, ctx, idOf } = start();
+    actor.send({ type: 'series.addStudy', targetId: idOf('iv21'), op: 'sma', period: 20 });
+    const sma = idOf(deriveId(SMA20));
+    actor.send({
+      type: 'series.addPair',
+      a: { metricId: sma },
+      b: { metricId: sma, entity: 'compare', symbol: 'SPY' },
+      op: 'ratio',
+    });
+    const spread = ctx()
+      .rows.flatMap((r) => r.configs)
+      .find((c) => c.derive?.op === 'ratio')!;
+    expect(spread.derive!.inputs).toEqual([SMA20, { ...SMA20, inputs: ['cmp_@SPY_iv21'] }]);
+    expect(spread.label).toMatch(/\(SPY\)$/);
+  });
+
+  it('refuses a name a column cannot carry, and a pinned primary leg', () => {
+    const { actor, ctx, leg } = start();
+    const before = ctx().rows;
+    for (const b of [
+      { metricId: leg('iv21'), entity: 'compare' as const, symbol: 'A_B' },
+      { metricId: leg('iv21'), symbol: 'SPY' },
+    ])
+      actor.send({ type: 'series.addPair', a: { metricId: leg('iv21') }, b, op: 'ratio' });
+    expect(ctx().rows).toBe(before);
+  });
+});
+
 describe('series.addPair with unseated catalog legs', () => {
   it('builds a spread from two metrics that are not on the chart', () => {
     const { actor, cols, leg } = start();

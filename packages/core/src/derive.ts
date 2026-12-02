@@ -228,6 +228,26 @@ export function readsColumn(spec: DeriveSpec, test: (column: string) => boolean)
 export const readsPrefix = (spec: DeriveSpec, prefix: string): boolean =>
   readsColumn(spec, (column) => column.startsWith(prefix));
 
+/**
+ * The locked symbols a spec reads, in first-read order: `['SPY']` for a spec
+ * with a `cmp_@SPY_volume` leaf at any depth. A host fetches each one's series
+ * before folding — a compare with a leg PINNED to a ticker reads its columns
+ * whether or not any data source is locked to it.
+ */
+export function pinnedSymbolsOf(spec: DeriveSpec): string[] {
+  const out: string[] = [];
+  readsColumn(spec, (column) => {
+    const prefix = otherPrefixOf(column);
+    const symbol = prefix ? parseOtherPrefix(prefix)?.symbol : undefined;
+    if (symbol && symbol !== COMPARE_PREFIX) {
+      const name = symbol.slice(COMPARE_PREFIX.length + 1, -1);
+      if (!out.includes(name)) out.push(name);
+    }
+    return false;
+  });
+  return out;
+}
+
 /** The two-input (pair) subset of {@link DeriveOp}. */
 export type PairOp = 'diff' | 'ratio' | 'logRatio';
 

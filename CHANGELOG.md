@@ -2,6 +2,19 @@
 
 All packages release together on one version.
 
+## 0.31.0 — 2026-12-02
+
+A compare can read one of its two series on a **fixed ticker**, for a host's
+"compare two lines" dialog (SMA of this symbol's volume ÷ SMA of SPY's).
+
+- **`PairLegInput.symbol`** (terminal): with `entity: 'compare'`, the leg reads
+  that symbol's columns (`cmp_@SPY_volume`) instead of the bar's comparison,
+  and its label names the ticker (`Volume (SPY)`). `series.addPair` refuses a
+  `symbol` on a leg that is not on the comparison side, or one
+  `isPinnableSymbol` refuses.
+- **`pinnedSymbolsOf(spec)`** (core): the fixed tickers a spec reads at any
+  depth, so a host knows which symbols to fetch before folding.
+
 ## 0.30.0 — 2026-12-02
 
 A compare's lock belongs to a **data source**, and hand wiring is gone

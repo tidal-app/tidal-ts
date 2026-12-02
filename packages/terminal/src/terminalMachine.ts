@@ -2,6 +2,8 @@ import { assign, enqueueActions, setup } from 'xstate';
 import {
   COMPARE_PREFIX,
   isPinnableSymbol,
+  pinnedPrefix,
+  underPrefix,
   stripOtherSymbol,
   hasPairOp,
   usesCompare,
@@ -1145,6 +1147,11 @@ const underCompare = (input: DeriveInput): DeriveInput =>
 export interface PairLegInput {
   metricId: string;
   entity?: 'primary' | 'compare';
+  /** With `entity: 'compare'`: read on this PINNED symbol (`SPY`) instead of
+   *  the bar's comparison — the leg's columns are `cmp_@SPY_*`, which the host
+   *  fetches as it does a locked source. Refused for a name
+   *  {@link isPinnableSymbol} refuses. */
+  symbol?: string;
   study?: { op: 'sma' | 'ema'; period: number };
 }
 
@@ -1223,7 +1230,11 @@ const boundLeg = (leg: PairLeg, input: PairLegInput): { graph: DeriveInput; labe
     graph = { op: input.study.op, params: { period: input.study.period }, inputs: [graph] };
     label = `${label} · ${input.study.op.toUpperCase()}(${input.study.period})`;
   }
-  if (input.entity === 'compare') {
+  if (input.entity === 'compare' && input.symbol) {
+    // A PINNED leg names its ticker: it does not follow the bar.
+    graph = underPrefix(graph, pinnedPrefix(input.symbol));
+    label = `${label} (${input.symbol})`;
+  } else if (input.entity === 'compare') {
     graph = underCompare(graph);
     // Role-bound legs print the ROLE, never a ticker — a ticker in a chip is
     // reserved for a PINNED leg (the binding-legibility rule, Tidal's pairs plan).
@@ -2671,6 +2682,16 @@ export const terminalMachine = setup({
       const b = resolveLeg(context, event.b.metricId);
       if (!a || !b) return false;
       if (a.source !== b.source) return false;
+      // A pinned leg names a symbol a column prefix can carry, and only on
+      // the comparison side.
+      for (const leg of [event.a, event.b])
+        if (
+          leg.symbol !== undefined &&
+          (leg.entity !== 'compare' ||
+            typeof leg.symbol !== 'string' ||
+            !isPinnableSymbol(leg.symbol))
+        )
+          return false;
       // A MULTI-OUTPUT study cannot be a pair LEG either, and for the same
       // reason it cannot be a study target: its column is a spec id naming none
       // of its own columns, so the spread would read nothing. Refusing here is
