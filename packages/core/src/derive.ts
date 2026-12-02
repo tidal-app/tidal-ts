@@ -229,13 +229,15 @@ export const readsPrefix = (spec: DeriveSpec, prefix: string): boolean =>
   readsColumn(spec, (column) => column.startsWith(prefix));
 
 /**
- * The locked symbols a spec reads, in first-read order: `['SPY']` for a spec
- * with a `cmp_@SPY_volume` leaf at any depth. A host fetches each one's series
+ * The locked symbols an input reads, in first-read order: `['SPY']` for a raw
+ * `cmp_@SPY_volume` column, or a spec with one as a leaf at any depth. A host fetches each one's series
  * before folding — a compare with a leg PINNED to a ticker reads its columns
  * whether or not any data source is locked to it.
  */
-export function pinnedSymbolsOf(spec: DeriveSpec): string[] {
+export function pinnedSymbolsOf(input: DeriveInput): string[] {
   const out: string[] = [];
+  const spec: DeriveSpec =
+    typeof input === 'string' || isPickedInput(input) ? { op: 'pinned', inputs: [input] } : input;
   readsColumn(spec, (column) => {
     const prefix = otherPrefixOf(column);
     const symbol = prefix ? parseOtherPrefix(prefix)?.symbol : undefined;

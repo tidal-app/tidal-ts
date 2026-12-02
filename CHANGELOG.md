@@ -11,9 +11,12 @@ A compare can read one of its two series on a **fixed ticker**, for a host's
   that symbol's columns (`cmp_@SPY_volume`) instead of the bar's comparison,
   and its label names the ticker (`Volume (SPY)`). `series.addPair` refuses a
   `symbol` on a leg that is not on the comparison side, or one
-  `isPinnableSymbol` refuses.
-- **`pinnedSymbolsOf(spec)`** (core): the fixed tickers a spec reads at any
-  depth, so a host knows which symbols to fetch before folding.
+  `isPinnableSymbol` refuses, or one on a leg that already reads the
+  comparison. A pinned leg of an unjoined or split pair is named by its ticker
+  too, not `(cmp)`.
+- **`pinnedSymbolsOf(input)`** (core): the fixed tickers a raw column or a
+  spec reads at any depth, so a host knows which symbols to fetch before
+  folding.
 
 ## 0.30.0 — 2026-12-02
 

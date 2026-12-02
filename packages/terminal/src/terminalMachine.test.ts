@@ -1089,6 +1089,41 @@ describe('series.addPair with a leg PINNED to a symbol', () => {
     expect(spread.label).toMatch(/\(SPY\)$/);
   });
 
+  it('an unjoined pinned leg is named by its ticker, not the role', () => {
+    const { actor, ctx, leg } = start();
+    actor.send({
+      type: 'series.addPair',
+      a: { metricId: leg('iv21') },
+      b: { metricId: leg('iv21'), entity: 'compare', symbol: 'SPY' },
+      op: 'none',
+    });
+    const b = ctx()
+      .rows.flatMap((r) => r.configs)
+      .find((c) => c.column === 'cmp_@SPY_iv21')!;
+    expect(b.label).toMatch(/\(SPY\)$/);
+  });
+
+  it('refuses to pin a leg that already reads the comparison', () => {
+    const { actor, ctx, leg } = start();
+    actor.send({
+      type: 'series.addPair',
+      a: { metricId: leg('iv21') },
+      b: { metricId: leg('iv21'), entity: 'compare' },
+      op: 'ratio',
+    });
+    const spread = ctx()
+      .rows.flatMap((r) => r.configs)
+      .find((c) => c.derive?.op === 'ratio')!;
+    const before = ctx().rows;
+    actor.send({
+      type: 'series.addPair',
+      a: { metricId: leg('iv21') },
+      b: { metricId: spread.id, entity: 'compare', symbol: 'SPY' },
+      op: 'diff',
+    });
+    expect(ctx().rows).toBe(before);
+  });
+
   it('refuses a name a column cannot carry, and a pinned primary leg', () => {
     const { actor, ctx, leg } = start();
     const before = ctx().rows;

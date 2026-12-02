@@ -3,6 +3,7 @@ import {
   COMPARE_PREFIX,
   isPinnableSymbol,
   pinnedPrefix,
+  pinnedSymbolsOf,
   underPrefix,
   stripOtherSymbol,
   hasPairOp,
@@ -1141,8 +1142,9 @@ const underCompare = (input: DeriveInput): DeriveInput =>
  *  or `'compare'`, re-resolving when the ticker bar changes, which is what
  *  makes a preset safe — and an optional per-leg study that smooths the leg
  *  WITHOUT seating it (a nested graph input; the engine dedupes it against a
- *  seated copy by content-addressing). A PINNED symbol (a fixed ticker) is the
- *  deferred third binding — it needs per-leg fetches (stage 2 of the picker).
+ *  seated copy by content-addressing). The third binding, a PINNED symbol (a
+ *  fixed ticker), is `symbol` on a comparison-side leg; the host fetches it
+ *  (see `pinnedSymbolsOf`).
  */
 export interface PairLegInput {
   metricId: string;
@@ -1345,7 +1347,11 @@ function partLabel(scope: EditScope, part: PairPart): string {
     (acc, st) => `${acc} · ${partStudyLabel(st)}`,
     columnLabel(scope, part.base),
   );
-  return part.entity === 'compare' ? `${studied} (cmp)` : studied;
+  if (part.entity !== 'compare') return studied;
+  // A leg pinned to a ticker names it; one bound to the comparison names the
+  // role (the binding-legibility rule, as in `boundLeg`).
+  const pinned = pinnedSymbolsOf(part.metric);
+  return pinned.length === 1 ? `${studied} (${pinned[0]})` : `${studied} (cmp)`;
 }
 
 /** The display name of a column — its catalog entry's, else a seated config's,
@@ -2690,6 +2696,18 @@ export const terminalMachine = setup({
           (leg.entity !== 'compare' ||
             typeof leg.symbol !== 'string' ||
             !isPinnableSymbol(leg.symbol))
+        )
+          return false;
+      // …and a leg pinned to a ticker must not already read the comparison:
+      // the pin rewrites only this symbol's leaves, so the leg would read two
+      // other symbols at once (PR #55 review).
+      for (const [leg, input] of [
+        [a, event.a],
+        [b, event.b],
+      ] as const)
+        if (
+          input.symbol !== undefined &&
+          (leg.column.startsWith(COMPARE_PREFIX) || (leg.spec && usesCompare(leg.spec)))
         )
           return false;
       // A MULTI-OUTPUT study cannot be a pair LEG either, and for the same

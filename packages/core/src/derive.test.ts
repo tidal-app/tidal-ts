@@ -937,6 +937,15 @@ describe('pinnedSymbolsOf', () => {
     };
     expect(pinnedSymbolsOf(spec)).toEqual(['SPY', 'QQQ']);
   });
+  it('reads a raw column and a picked output too', () => {
+    expect(pinnedSymbolsOf('cmp_@SPY_volume')).toEqual(['SPY']);
+    expect(
+      pinnedSymbolsOf({
+        from: { op: 'bollinger', params: { period: 20 }, inputs: ['cmp_@QQQ_close'] },
+        output: 'mid',
+      }),
+    ).toEqual(['QQQ']);
+  });
   it('ignores this symbol and the comparison', () => {
     expect(pinnedSymbolsOf({ op: 'ratio', inputs: ['volume', 'cmp_volume'] })).toEqual([]);
   });
