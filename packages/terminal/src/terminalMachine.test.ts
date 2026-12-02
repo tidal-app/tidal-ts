@@ -3896,6 +3896,42 @@ describe("a data source's comparison side locked to a symbol (source.setLock)", 
     expect(actor.getSnapshot().context.sourceLocks).toEqual({ vol: 'SPY' });
   });
 
+  it('drops a per-line lock or wiring an older build saved, seeded or from a preset', () => {
+    const stale = initialRows().map((r) => ({
+      ...r,
+      configs: r.configs.map(
+        (c) => ({ ...c, compareOn: 'SPY', compareWith: { id: 'x' } }) as never,
+      ),
+    }));
+    const { storage } = fakeStorage();
+    storage.loadPresets = () => [
+      { rows: stale },
+      ...Array.from({ length: PRESET_SLOTS - 1 }, () => null),
+    ];
+    const actor = createActor(terminalMachine, {
+      input: { initialRows: stale, catalog: CATALOG, storage },
+    });
+    actor.start();
+    const lines = () => actor.getSnapshot().context.rows.flatMap((r) => r.configs);
+    expect(lines().some((c) => 'compareOn' in c || 'compareWith' in c)).toBe(false);
+    actor.send({ type: 'preset.select', slot: 0 });
+    expect(lines().some((c) => 'compareOn' in c || 'compareWith' in c)).toBe(false);
+  });
+
+  it('cleans the seeded locks as it does a stored set', () => {
+    const { storage } = fakeStorage();
+    const actor = createActor(terminalMachine, {
+      input: {
+        initialRows: initialRows(),
+        initialSourceLocks: { vol: 'A_B', price: 'SPY' },
+        catalog: CATALOG,
+        storage,
+      },
+    });
+    actor.start();
+    expect(actor.getSnapshot().context.sourceLocks).toEqual({ price: 'SPY' });
+  });
+
   it("reads a stored preset's locks, keeping only names the guard would take", () => {
     expect(validLocks({ price: 'SPY', vol: 'A_B', x: 3, '': 'QQQ' })).toEqual({ price: 'SPY' });
     expect(validLocks(null)).toEqual({});

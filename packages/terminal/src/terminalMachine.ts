@@ -323,7 +323,9 @@ interface TerminalContext {
    * symbol as its other side instead of the bar's comparison, comparison named
    * or not. A property of the source, not of a line (Peter, 2026-12-02): the
    * host stamps it onto each line it draws as {@link SeriesConfig.compareOn}.
-   * Saved in a preset with the rows.
+   * Saved in a preset with the rows, and part of what makes a preset match
+   * (`activeSlot`) even while no line of that source is on the chart: the lock
+   * is a setting of the source, and comes back with its lines.
    */
   sourceLocks: SourceLocks;
   /** The host's colour keys for new series, in hand-out order. */
@@ -2545,7 +2547,28 @@ export function validLocks(raw: unknown): SourceLocks {
 }
 
 const cloneRows = (rows: readonly RowState[]): RowState[] =>
-  rows.map((r) => ({ ...r, configs: r.configs.map((c) => ({ ...c, value: null })) }));
+  rows.map((r) => ({
+    ...r,
+    configs: r.configs.map((c) => ({ ...withoutLineLock(c), value: null })),
+  }));
+
+/**
+ * A config without the per-line compare fields an older build saved: a lock
+ * on the line (`compareOn`, now the source's and stamped by the host) and a
+ * hand wiring (`compareWith`, removed). Applied to every row the machine takes
+ * in — seeded or from a preset — so a stale one cannot draw a lock the
+ * source does not have.
+ */
+function withoutLineLock(c: SeriesConfig): SeriesConfig {
+  const {
+    compareOn: _lock,
+    compareWith: _wire,
+    ...rest
+  } = c as SeriesConfig & {
+    compareWith?: unknown;
+  };
+  return rest;
+}
 
 // --- the machine -------------------------------------------------------------
 
@@ -3689,8 +3712,10 @@ export const terminalMachine = setup({
     // reload re-seeds from the stored ACTIVE preset), so a blob written before
     // `withRemainder` existed — or any future host that forgets — would boot
     // straight into the stuck-seam state rather than being healed on first edit.
-    rows: withRemainder(input.initialRows),
-    sourceLocks: input.initialSourceLocks ?? {},
+    rows: withRemainder(
+      input.initialRows.map((r) => ({ ...r, configs: r.configs.map(withoutLineLock) })),
+    ),
+    sourceLocks: validLocks(input.initialSourceLocks),
     palette: input.palette ?? [],
     spreadColor: input.spreadColor,
     axisRanges: {},

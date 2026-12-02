@@ -468,7 +468,7 @@ export interface SeriesConfig {
  *
  * `null` when `output` names none of its drawn lines, or is missing for a
  * config that draws several. A data node back to ONE column still answers to
- * that column's name, so a wiring on `close` survives the node dropping
+ * that column's name, so a reader of `close` survives the node dropping
  * `open`.
  */
 export function lineInput(
