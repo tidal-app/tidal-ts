@@ -116,9 +116,9 @@ const SOURCE_START = '~';
  * on the price source reading a line of the vol source: `~vol_iv21` is the vol
  * source's `iv21`, joined onto the price source's rows (compare node plan,
  * step 6b). It goes AFTER a symbol's prefix, so the comparison's vol is
- * `cmp_~vol_iv21` and a locked symbol's `cmp_@SPY_~vol_iv21`. A raw column of
- * the other source, never a study's: a study on the other side runs on the
- * metric's own rows, as every compare does.
+ * `cmp_~vol_iv21` and a locked symbol's `cmp_@SPY_~vol_iv21`. Only ever on a
+ * raw column: a study over it runs on the rows of the source being folded,
+ * not its own, as every compare does.
  */
 export const sourcePrefix = (source: string): string => `${SOURCE_START}${source}_`;
 
@@ -200,6 +200,15 @@ export const isPinnableSymbol = (symbol: string): boolean => /^[A-Za-z0-9.^-]{1,
  */
 export function underPrefix(input: DeriveInput, prefix: string): DeriveInput {
   if (typeof input === 'string') {
+    // A SOURCE prefix onto a leaf already reading another symbol goes after
+    // that symbol's prefix (`cmp_close` → `cmp_~price_close`), the order the
+    // fold's join reads; left as it was, `cmp_close` would name the comparison
+    // of the source being folded instead (PR #56 review).
+    if (prefix.startsWith(SOURCE_START) && input.startsWith(COMPARE_PREFIX)) {
+      const parsed = parseOtherPrefix(otherPrefixOf(input) ?? '');
+      if (!parsed || parsed.source) return input;
+      return `${parsed.symbol}${prefix}${input.slice(parsed.symbol.length)}`;
+    }
     if (input.startsWith(COMPARE_PREFIX)) return input;
     // A source prefix onto a leaf already on another source would name a
     // source of a source, which nothing joins.
@@ -836,7 +845,9 @@ export function readPart(input: DeriveInput): PairPart | null {
     if (!isSpecLike(cur) || isPairOp(cur.op) || (cur.inputs ?? []).length !== 1) return null;
   }
   const bare = unCompare(cur);
-  const compare = typeof cur === 'string' ? cur !== bare : usesCompare(cur);
+  // Another SYMBOL's reading, not merely another source's: `~price_close` is
+  // this symbol's price, read across sources (PR #56 review).
+  const compare = typeof cur === 'string' ? cur.startsWith(COMPARE_PREFIX) : usesCompare(cur);
   return {
     metric: cur,
     base: typeof bare === 'string' ? bare : deriveId(bare as DeriveSpec),
