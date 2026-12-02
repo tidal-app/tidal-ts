@@ -963,6 +963,14 @@ describe('underPrefix with a source prefix (PR #56 review)', () => {
 });
 
 describe('readPart across sources', () => {
+  it('a cross-source spread reads as two parts of this symbol', () => {
+    const parts = readPairParts({ op: 'ratio', inputs: ['iv21', '~price_close'] });
+    expect(parts?.map((p) => [p.base, p.entity])).toEqual([
+      ['iv21', 'primary'],
+      ['close', 'primary'],
+    ]);
+  });
+
   it('another source of this symbol is not the comparison', () => {
     expect(readPart('~price_close')?.entity).toBe('primary');
     expect(readPart('cmp_~price_close')?.entity).toBe('compare');
