@@ -96,8 +96,6 @@ import {
   type SeriesAxis,
   type SeriesStyle,
   type SeriesConfig,
-  type CompareWith,
-  compareWithInput,
 } from '@tidal-ts/chart';
 import { axisForAdd, canAddUnit, type AxisMember } from './axisPolicy.js';
 
@@ -131,7 +129,14 @@ export interface RowState {
  *  adapter. */
 export interface TerminalPreset {
   rows: RowState[];
+  /** The symbol each data source's comparison side is LOCKED to (see
+   *  {@link TerminalContext.sourceLocks}). Absent ⇒ none locked. */
+  sourceLocks?: SourceLocks;
 }
+
+/** A source key (`price`, `vol`) to the symbol its comparison side is locked
+ *  to. */
+export type SourceLocks = Readonly<Record<string, string>>;
 
 /** The minimal catalog-entry shape the machine needs (host-supplied as `input`;
  *  `seriesCatalog`'s entries satisfy it structurally). Keeps the module free of
@@ -312,6 +317,17 @@ const rowSeqAfter = (rows: readonly RowState[]): number =>
   );
 
 interface TerminalContext {
+  /**
+   * The symbol each data source's COMPARISON side is locked to, by source key
+   * (`{ price: 'SPY' }`): every line of that source then reads the locked
+   * symbol as its other side instead of the bar's comparison, comparison named
+   * or not. A property of the source, not of a line (Peter, 2026-12-02): the
+   * host stamps it onto each line it draws as {@link SeriesConfig.compareOn}.
+   * Saved in a preset with the rows, and part of what makes a preset match
+   * (`activeSlot`) even while no line of that source is on the chart: the lock
+   * is a setting of the source, and comes back with its lines.
+   */
+  sourceLocks: SourceLocks;
   /** The host's colour keys for new series, in hand-out order. */
   palette: readonly string[];
   /** What a new spread draws in, when the host reserves a colour for one. */
@@ -410,10 +426,7 @@ export type TerminalEvent =
       type: 'series.patch';
       id: string;
       patch: Partial<
-        Omit<
-          SeriesConfig,
-          'axis' | 'axisGroup' | 'parentIds' | 'compareFn' | 'compareWith' | 'compareOn'
-        >
+        Omit<SeriesConfig, 'axis' | 'axisGroup' | 'parentIds' | 'compareFn' | 'compareOn'>
       >;
     }
   | { type: 'series.toggleVisible'; id: string }
@@ -423,15 +436,10 @@ export type TerminalEvent =
    *  refuses. Allowed with no comparison named: the function sleeps until
    *  there is one, and the machine cannot see whether there is. */
   | { type: 'series.setCompareFn'; id: string; fn: PairOp | null }
-  /** Wire a compare's other side by hand ({@link SeriesConfig.compareWith}),
-   *  or `null` to make it automatic again. Refused for anything
-   *  {@link compareWithAllowed} refuses. */
-  | { type: 'series.setCompareWith'; id: string; with: CompareWith | null }
-  /** Lock a compare's other side to a symbol ({@link SeriesConfig.compareOn}),
-   *  or `null` to read the bar's comparison again. Refused for anything
-   *  {@link compareFnAllowed} refuses, and for a name {@link isPinnableSymbol}
-   *  refuses. */
-  | { type: 'series.setCompareOn'; id: string; symbol: string | null }
+  /** Lock a data source's comparison side to a symbol, or `null` to read the
+   *  bar's comparison again ({@link TerminalContext.sourceLocks}). Refused for
+   *  a name {@link isPinnableSymbol} refuses. */
+  | { type: 'source.setLock'; source: string; symbol: string | null }
   /** The PAIR's own eye — hides both legs at once. Each leg keeps its own
    *  `visible`, so unhiding the pair restores what each leg was rather than
    *  switching everything on (Peter, 2026-08-18). */
@@ -498,6 +506,9 @@ export type TerminalEvent =
 
 export interface TerminalInput {
   initialRows: RowState[];
+  /** The source locks to start with (the stored active preset's, on a
+   *  reload). Default: none. */
+  initialSourceLocks?: SourceLocks;
   catalog: readonly MetricEntry[];
   storage: PresetStorage;
   /** The preset set showing at start (the host's comparison, on a reload).
@@ -1576,7 +1587,7 @@ export function dataColumnsAllowed(
 function coherentPatch(c: SeriesConfig, patch: Partial<SeriesConfig>): SeriesConfig {
   // `compareFn` is set only through `series.setCompareFn` and its guard; a
   // patch that names it (an untyped caller) is not let around that guard.
-  const { compareFn: _ignored, compareWith: _alsoIgnored, compareOn: _locked, ...asked } = patch;
+  const { compareFn: _ignored, compareOn: _locked, ...asked } = patch;
   return keepCompareFnCoherent(drawablePatch(c, asked));
 }
 
@@ -1600,42 +1611,10 @@ function drawablePatch(c: SeriesConfig, patch: Partial<SeriesConfig>): SeriesCon
  * review). Everything else passes through unchanged.
  */
 function keepCompareFnCoherent(c: SeriesConfig): SeriesConfig {
-  if ((!c.compareFn && !c.compareWith && !c.compareOn) || compareFnAllowed(c)) return c;
-  const { compareFn: _drop, compareWith: _dropWith, compareOn: _dropOn, ...rest } = c;
+  if ((!c.compareFn && !c.compareOn) || compareFnAllowed(c)) return c;
+  const { compareFn: _drop, compareOn: _dropOn, ...rest } = c;
   return rest;
 }
-
-/**
- * Rows with every hand-wired compare that no longer holds made automatic
- * again: the config it names is gone, or has stopped being one line to read
- * ({@link compareWithAllowed}) — pulled into a pair as a leg, given several
- * columns, a band or a fan. Run after every edit that can change either side,
- * so a saved config never carries a wiring the guard would refuse (PR #48
- * review). Returns `rows` itself when nothing changes.
- */
-function keepCompareWithValid(rows: RowState[]): RowState[] {
-  const byId = new Map(flatConfigs(rows).map((c) => [c.id, c] as const));
-  const holds = (c: SeriesConfig): boolean => {
-    if (!c.compareWith) return true;
-    const other = byId.get(c.compareWith.id);
-    return !!other && compareWithAllowed(c, other, c.compareWith.output);
-  };
-  if (flatConfigs(rows).every(holds)) return rows;
-  return rows.map((r) => ({
-    ...r,
-    configs: r.configs.map((c) => {
-      if (holds(c)) return c;
-      const { compareWith: _drop, ...rest } = c;
-      return rest;
-    }),
-  }));
-}
-
-/** A rows assigner whose result passes through {@link keepCompareWithValid}. */
-const keepingCompareWithValid =
-  <A>(fn: (args: A) => RowState[]) =>
-  (args: A): RowState[] =>
-    keepCompareWithValid(fn(args));
 
 /** Bar price columns in the bar's own order. */
 const barOrder = (columns: readonly string[]): string[] =>
@@ -2422,29 +2401,8 @@ function comparableMetric(c: SeriesConfig): boolean {
 }
 
 /**
- * Whether `other` can be wired by hand as `target`'s compare other side
- * ({@link SeriesConfig.compareWith}): the target must be able to carry a
- * compare at all ({@link compareFnAllowed}), and the other side must be a
- * different config with ONE line to read — its only line, or the one
- * `output` names when it draws several ({@link compareWithInput}).
- */
-export function compareWithAllowed(
-  target: SeriesConfig,
-  other: SeriesConfig,
-  output?: string,
-): boolean {
-  if (!compareFnAllowed(target) || other.id === target.id) return false;
-  // Read from its own spec: the same refusals as a function's metric, except
-  // that a study is a fine other side (price against its own SMA).
-  if (other.group || other.column.startsWith(COMPARE_PREFIX)) return false;
-  if (other.derive && (hasPairOp(other.derive) || usesCompare(other.derive))) return false;
-  return compareWithInput(other, output) !== null;
-}
-
-/**
  * Whether a seated config can carry a compare function
- * ({@link SeriesConfig.compareFn}) or a hand-wired other side
- * ({@link SeriesConfig.compareWith}).
+ * ({@link SeriesConfig.compareFn}).
  *
  * Only the ROOT of a chain — a metric, raw or a derived catalog metric, never
  * a study: the function sits straight after the metric and every study on it
@@ -2469,9 +2427,6 @@ export function compareFnAllowed(c: SeriesConfig): boolean {
 }
 
 export function canonRows(rows: readonly RowState[]): string {
-  // A hand-wired compare names its other side by config id, which is minted;
-  // it hashes by what that config draws (its column) and the side instead.
-  const columnOf = new Map(rows.flatMap((r) => r.configs.map((c) => [c.id, c.column] as const)));
   return JSON.stringify(
     rows.map((r) => {
       // Axis membership is preset identity — but `axisGroup` is a MINTED config
@@ -2532,23 +2487,10 @@ export function canonRows(rows: readonly RowState[]): string {
           // How the metric reads under a comparison, appended only when any of
           // it is set, so a config without it hashes exactly as it did before
           // these fields existed and a saved preset still matches: one joined
-          // line or two (`compareFn`), what it reads as its other side when
-          // wired by hand (`compareWith`), the symbol it is locked to
-          // (`compareOn`), and how its compared line draws (`compareStyle`).
-          // Each takes its slot, an absent one a `null`, and the tail is cut
-          // after the last one present.
-          ...trimNulls([
-            c.compareFn || null,
-            c.compareWith
-              ? [
-                  columnOf.get(c.compareWith.id) ?? null,
-                  c.compareWith.side,
-                  ...(c.compareWith.output ? [c.compareWith.output] : []),
-                ]
-              : null,
-            c.compareOn || null,
-            styleEntries(c.compareStyle),
-          ]),
+          // line or two (`compareFn`) and how its compared line draws
+          // (`compareStyle`). Each takes its slot, an absent one a `null`, and
+          // the tail is cut after the last one present.
+          ...trimNulls([c.compareFn || null, styleEntries(c.compareStyle)]),
         ]),
       ];
     }),
@@ -2577,14 +2519,56 @@ const trimNulls = (xs: readonly unknown[]): unknown[] => {
 export function activeSlot(
   presets: readonly (TerminalPreset | null)[],
   rows: readonly RowState[],
+  sourceLocks: SourceLocks = {},
 ): number | null {
-  const live = canonRows(rows);
-  const i = presets.findIndex((p) => p != null && canonRows(p.rows) === live);
+  const live = canonRows(rows) + canonLocks(sourceLocks);
+  const i = presets.findIndex(
+    (p) => p != null && canonRows(p.rows) + canonLocks(validLocks(p.sourceLocks)) === live,
+  );
   return i === -1 ? null : i;
 }
 
+/** Source locks as a key, in source order; empty for none, so a preset with no
+ *  locks matches exactly as it did before locks existed. */
+const canonLocks = (locks: SourceLocks): string => {
+  const keys = Object.keys(locks).sort();
+  return keys.length ? JSON.stringify(keys.map((k) => [k, locks[k]])) : '';
+};
+
+/** A stored preset's locks, keeping only entries the lock guard would take. */
+export function validLocks(raw: unknown): SourceLocks {
+  if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return Object.fromEntries(
+    Object.entries(raw as Record<string, unknown>).filter(
+      (e): e is [string, string] =>
+        e[0] !== '' && typeof e[1] === 'string' && isPinnableSymbol(e[1]),
+    ),
+  );
+}
+
 const cloneRows = (rows: readonly RowState[]): RowState[] =>
-  rows.map((r) => ({ ...r, configs: r.configs.map((c) => ({ ...c, value: null })) }));
+  rows.map((r) => ({
+    ...r,
+    configs: r.configs.map((c) => ({ ...withoutLineLock(c), value: null })),
+  }));
+
+/**
+ * A config without the per-line compare fields an older build saved: a lock
+ * on the line (`compareOn`, now the source's and stamped by the host) and a
+ * hand wiring (`compareWith`, removed). Applied to every row the machine takes
+ * in — seeded or from a preset — so a stale one cannot draw a lock the
+ * source does not have.
+ */
+function withoutLineLock(c: SeriesConfig): SeriesConfig {
+  const {
+    compareOn: _lock,
+    compareWith: _wire,
+    ...rest
+  } = c as SeriesConfig & {
+    compareWith?: unknown;
+  };
+  return rest;
+}
 
 // --- the machine -------------------------------------------------------------
 
@@ -2751,28 +2735,12 @@ export const terminalMachine = setup({
       // can no longer carry one must still be removable.
       return event.fn === null || (isPairOp(event.fn) && compareFnAllowed(target));
     },
-    canSetCompareWith: ({ context, event }) => {
-      if (event.type !== 'series.setCompareWith') return false;
-      const all = flatConfigs(context.rows);
-      const target = all.find((c) => c.id === event.id);
-      if (!target) return false;
-      if (event.with === null) return true;
-      if (event.with.side !== 'primary' && event.with.side !== 'comparison') return false;
-      const output = event.with.output;
-      // A name, or none: an empty name would be stored as none.
-      if (output !== undefined && (typeof output !== 'string' || output === '')) return false;
-      const other = all.find((c) => c.id === event.with!.id);
-      return !!other && compareWithAllowed(target, other, output);
-    },
-    canSetCompareOn: ({ context, event }) => {
-      if (event.type !== 'series.setCompareOn') return false;
-      const target = flatConfigs(context.rows).find((c) => c.id === event.id);
-      if (!target) return false;
-      if (event.symbol === null) return true;
+    canSetSourceLock: ({ event }) => {
+      if (event.type !== 'source.setLock') return false;
+      if (typeof event.source !== 'string' || event.source === '') return false;
       return (
-        typeof event.symbol === 'string' &&
-        isPinnableSymbol(event.symbol) &&
-        compareFnAllowed(target)
+        event.symbol === null ||
+        (typeof event.symbol === 'string' && isPinnableSymbol(event.symbol))
       );
     },
     canSetStudyParam: ({ context, event }) =>
@@ -2886,7 +2854,7 @@ export const terminalMachine = setup({
       },
     }),
     addPair: assign({
-      rows: keepingCompareWithValid(({ context, event }) => {
+      rows: ({ context, event }) => {
         if (event.type !== 'series.addPair') return context.rows;
         const a = resolveLeg(context, event.a.metricId);
         const b = resolveLeg(context, event.b.metricId);
@@ -2949,7 +2917,7 @@ export const terminalMachine = setup({
         return context.rows.map((r) =>
           r.id === row.id ? { ...r, configs: [cfg, ...r.configs] } : r,
         );
-      }),
+      },
       // Expand the new node so its controls open for tuning — the spread, or
       // (unjoined) whichever leg took the group's first minted id. Nothing to
       // expand when BOTH legs were adopted: no config was created.
@@ -2974,15 +2942,15 @@ export const terminalMachine = setup({
     // expansion, ink, axis membership and range pins all survive (they used to
     // be destroyed, and the dependents deleted outright).
     setStudyOutput: assign({
-      rows: keepingCompareWithValid(({ context, event }) => {
+      rows: ({ context, event }) => {
         if (event.type !== 'series.setStudyOutput') return context.rows;
         const target = flatConfigs(context.rows).find((c) => c.id === event.id);
         if (!target?.derive) return context.rows;
         return applyRespec(context, event.id, respecOutput(target, event.output));
-      }),
+      },
     }),
     setStudyInput: assign({
-      rows: keepingCompareWithValid(({ context, event }) => {
+      rows: ({ context, event }) => {
         if (event.type !== 'series.setStudyInput') return context.rows;
         const configs = flatConfigs(context.rows);
         const target = configs.find((c) => c.id === event.id);
@@ -3014,10 +2982,10 @@ export const terminalMachine = setup({
             return { ...c, parentIds };
           }),
         }));
-      }),
+      },
     }),
     setDataColumns: assign({
-      rows: keepingCompareWithValid(({ context, event }) => {
+      rows: ({ context, event }) => {
         if (event.type !== 'series.setDataColumns') return context.rows;
         const configs = flatConfigs(context.rows);
         const node = configs.find((c) => c.id === event.id);
@@ -3052,10 +3020,10 @@ export const terminalMachine = setup({
             return { ...c, parentIds };
           }),
         }));
-      }),
+      },
     }),
     setStudyOutputs: assign({
-      rows: keepingCompareWithValid(({ context, event }) => {
+      rows: ({ context, event }) => {
         if (event.type !== 'series.setStudyOutputs') return context.rows;
         const study = flatConfigs(context.rows).find((c) => c.id === event.id);
         if (!study) return context.rows;
@@ -3071,15 +3039,15 @@ export const terminalMachine = setup({
             c.id === event.id ? { ...c, fan: next.fan, style: next.style } : c,
           ),
         }));
-      }),
+      },
     }),
     setStudyParam: assign({
-      rows: keepingCompareWithValid(({ context, event }) => {
+      rows: ({ context, event }) => {
         if (event.type !== 'series.setStudyParam') return context.rows;
         const target = flatConfigs(context.rows).find((c) => c.id === event.id);
         if (!target?.derive) return context.rows;
         return applyRespec(context, event.id, respecParam(target, event.name, event.value));
-      }),
+      },
     }),
     addSeries: assign({
       rows: ({ context, event }) => {
@@ -3129,7 +3097,7 @@ export const terminalMachine = setup({
       },
     }),
     removeGroup: assign({
-      rows: keepingCompareWithValid(({ context, event }) => {
+      rows: ({ context, event }) => {
         if (event.type !== 'group.remove') return context.rows;
         const doomed = groupDoomed(context.rows, event.groupId);
         const mapped = context.rows.map((r) => ({
@@ -3137,7 +3105,7 @@ export const terminalMachine = setup({
           configs: r.configs.filter((c) => !doomed.has(c.id)),
         }));
         return pruneEmptied(context.rows, mapped);
-      }),
+      },
       // The same invariant `removeSeries` states: neither pointer may point at a
       // removed series. Sibling assigners read the PRE-update context, so both
       // recompute the doomed set rather than reading the new rows (PR #149
@@ -3200,7 +3168,7 @@ export const terminalMachine = setup({
       },
     }),
     removeSeries: assign({
-      rows: keepingCompareWithValid(({ context, event }) => {
+      rows: ({ context, event }) => {
         if (event.type !== 'series.remove') return context.rows;
         // Cascade to dependent studies so a nested study can't strand invisible +
         // unremovable when its source study is removed.
@@ -3222,7 +3190,7 @@ export const terminalMachine = setup({
         // Not only the host row: an oscillator on its own row is in the
         // cascade, and its row must not stay behind as an empty pane.
         return pruneEmptied(context.rows, mapped);
-      }),
+      },
       // Neither pointer may point at a removed series (or a cascaded dependent).
       selected: ({ context, event }) =>
         event.type === 'series.remove' &&
@@ -3241,7 +3209,7 @@ export const terminalMachine = setup({
     // (a drag's absolute drop). Both splice-move within the series' own row; the
     // list is front→back, so index 0 is topmost on the canvas.
     orderSeries: assign({
-      rows: keepingCompareWithValid(({ context, event }) => {
+      rows: ({ context, event }) => {
         if (event.type !== 'series.order' && event.type !== 'series.reindex') return context.rows;
         return context.rows.map((r) => {
           if (!r.configs.some((c) => c.id === event.id)) return r;
@@ -3258,14 +3226,14 @@ export const terminalMachine = setup({
               : Math.max(0, Math.min(event.index, blocks.length - 1));
           return to === i ? r : { ...r, configs: reindex(blocks, i, to).flat() };
         });
-      }),
+      },
     }),
     // Cross-row move: the series leaves its row (pruned if that empties it, as
     // with remove) and lands at the FRONT of the target row, on an axis its unit
     // can take there (the guard already proved one exists). Studies layered on it
     // travel with it, so a study can't strand on a row without its source.
     moveSeriesToRow: assign({
-      rows: keepingCompareWithValid(({ context, event }) => {
+      rows: ({ context, event }) => {
         if (event.type !== 'series.moveToRow') return context.rows;
         const from = context.rows.find((r) => r.configs.some((c) => c.id === event.id));
         const to = context.rows.find((r) => r.id === event.rowId);
@@ -3285,7 +3253,7 @@ export const terminalMachine = setup({
         });
         // An emptied source row goes away; the remainder row is kept.
         return pruneEmptied(context.rows, mapped);
-      }),
+      },
     }),
     setCompareFn: assign({
       rows: ({ context, event }) => {
@@ -3306,46 +3274,16 @@ export const terminalMachine = setup({
         );
       },
     }),
-    setCompareWith: assign({
-      rows: ({ context, event }) => {
-        if (event.type !== 'series.setCompareWith') return context.rows;
-        return context.rows.map((r) =>
-          r.configs.some((c) => c.id === event.id)
-            ? {
-                ...r,
-                configs: r.configs.map((c) => {
-                  if (c.id !== event.id) return c;
-                  // Automatic again by REMOVING the key, as for the function.
-                  const { compareWith: _drop, ...rest } = c;
-                  if (!event.with) return rest;
-                  const { id, side, output } = event.with;
-                  return { ...rest, compareWith: { id, side, ...(output ? { output } : {}) } };
-                }),
-              }
-            : r,
-        );
-      },
-    }),
-    setCompareOn: assign({
-      rows: ({ context, event }) => {
-        if (event.type !== 'series.setCompareOn') return context.rows;
-        return context.rows.map((r) =>
-          r.configs.some((c) => c.id === event.id)
-            ? {
-                ...r,
-                configs: r.configs.map((c) => {
-                  if (c.id !== event.id) return c;
-                  // Unlocked by REMOVING the key, as for the function.
-                  const { compareOn: _drop, ...rest } = c;
-                  return event.symbol ? { ...rest, compareOn: event.symbol } : rest;
-                }),
-              }
-            : r,
-        );
+    setSourceLock: assign({
+      sourceLocks: ({ context, event }) => {
+        if (event.type !== 'source.setLock') return context.sourceLocks;
+        // Unlocked by REMOVING the key, so an unlocked source saves no entry.
+        const { [event.source]: _drop, ...rest } = context.sourceLocks;
+        return event.symbol ? { ...rest, [event.source]: event.symbol } : rest;
       },
     }),
     patchSeries: assign({
-      rows: keepingCompareWithValid(({ context, event }) => {
+      rows: ({ context, event }) => {
         if (event.type !== 'series.patch') return context.rows;
         // A study's colour is its parent's until the user says otherwise
         // (Peter, 2026-10-11): recolouring a series recolours every study built
@@ -3387,7 +3325,7 @@ export const terminalMachine = setup({
                 : c,
           ),
         }));
-      }),
+      },
     }),
     toggleVisible: assign({
       rows: ({ context, event }) => {
@@ -3457,6 +3395,12 @@ export const terminalMachine = setup({
         // remainder row, which would reproduce the stuck-seam bug on apply.
         return p ? withRemainder(cloneRows(p.rows)) : context.rows;
       },
+      // The preset's locks, or none: a preset restores the whole look.
+      sourceLocks: ({ context, event }) => {
+        if (event.type !== 'preset.select') return context.sourceLocks;
+        const p = context.presets[context.presetSet][event.slot];
+        return p ? validLocks(p.sourceLocks) : context.sourceLocks;
+      },
       // The applied rows are a fresh config — neither pointer necessarily survives.
       selected: null,
       expanded: null,
@@ -3491,7 +3435,12 @@ export const terminalMachine = setup({
         if (event.type !== 'preset.save') return context.presets;
         const set = context.presetSet;
         const next = context.presets[set].slice();
-        next[event.slot] = { rows: cloneRows(context.rows) };
+        next[event.slot] = {
+          rows: cloneRows(context.rows),
+          ...(Object.keys(context.sourceLocks).length
+            ? { sourceLocks: { ...context.sourceLocks } }
+            : {}),
+        };
         context.storage.savePresets(set, next);
         return { ...context.presets, [set]: next };
       },
@@ -3730,7 +3679,7 @@ export const terminalMachine = setup({
     removeRow: assign({
       // Removing a row is removing each of its series (`rowDoomed`), so a
       // study of one of its STUDIES goes too, on whatever row it sits.
-      rows: keepingCompareWithValid(({ context, event }) => {
+      rows: ({ context, event }) => {
         if (event.type !== 'row.remove' || context.rows.length <= 1) return context.rows;
         const doomed = rowDoomed(context.rows, event.id);
         const after = context.rows
@@ -3739,7 +3688,7 @@ export const terminalMachine = setup({
         // Removing the remainder row would leave the stack with none, so the
         // first survivor takes over as the one that absorbs slack.
         return pruneEmptied(context.rows, after);
-      }),
+      },
       // Removing a row drops its series for good, so a pointer into it can't return
       // (unlike a ticker switch) — clear both (mirrors removeSeries).
       selected: ({ context, event }) => {
@@ -3763,7 +3712,10 @@ export const terminalMachine = setup({
     // reload re-seeds from the stored ACTIVE preset), so a blob written before
     // `withRemainder` existed — or any future host that forgets — would boot
     // straight into the stuck-seam state rather than being healed on first edit.
-    rows: withRemainder(input.initialRows),
+    rows: withRemainder(
+      input.initialRows.map((r) => ({ ...r, configs: r.configs.map(withoutLineLock) })),
+    ),
+    sourceLocks: validLocks(input.initialSourceLocks),
     palette: input.palette ?? [],
     spreadColor: input.spreadColor,
     axisRanges: {},
@@ -3816,8 +3768,7 @@ export const terminalMachine = setup({
     'series.remove': { actions: 'removeSeries' },
     'series.patch': { actions: 'patchSeries' },
     'series.setCompareFn': { guard: 'canSetCompareFn', actions: 'setCompareFn' },
-    'series.setCompareWith': { guard: 'canSetCompareWith', actions: 'setCompareWith' },
-    'series.setCompareOn': { guard: 'canSetCompareOn', actions: 'setCompareOn' },
+    'source.setLock': { guard: 'canSetSourceLock', actions: 'setSourceLock' },
     'series.toggleVisible': { actions: 'toggleVisible' },
     'group.toggleVisible': { actions: 'toggleGroupVisible' },
     'group.remove': { actions: 'removeGroup' },

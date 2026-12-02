@@ -2,6 +2,31 @@
 
 All packages release together on one version.
 
+## 0.30.0 — 2026-12-02
+
+A compare's lock belongs to a **data source**, and hand wiring is gone
+(Peter's simpler compare design, 2026-12-02). Breaking: presets that carried a
+per-line lock or a wiring lose them.
+
+- **`TerminalContext.sourceLocks`** (terminal): the symbol each data source's
+  comparison side is locked to (`{ price: 'SPY' }`). Set with the new
+  `source.setLock { source, symbol | null }` event (refused for a name
+  `isPinnableSymbol` refuses), read with `useSourceLocks()`, set with
+  `useSetSourceLock()`. Saved in a preset (`TerminalPreset.sourceLocks`) and
+  restored when one is applied; `activeSlot` takes the live locks as a third
+  argument, so a lock is part of the look. `TerminalInput.initialSourceLocks`
+  / `TerminalProvider`'s `initialSourceLocks` seed them; `validLocks` cleans a
+  stored set.
+- **`SeriesConfig.compareOn`** (chart) stays, as a value the HOST stamps at
+  render time from its source's lock; it is no longer set by the machine or
+  hashed by `canonRows`.
+- **Removed:** `SeriesConfig.compareWith`, `CompareWith`,
+  `series.setCompareWith` / `useSetCompareWith`, `compareWithAllowed`,
+  `series.setCompareOn` / `useSetCompareOn`. A compare of two different lines
+  is now a line of its own (a pair), not a wiring on a metric.
+- **Renamed:** `compareWithInput` → **`lineInput`** (chart): the input that
+  reads one drawn line of a config.
+
 ## 0.29.0 — 2026-12-01
 
 A compared line can be styled on its own: its weight, texture, colour and

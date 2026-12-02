@@ -441,80 +441,37 @@ export interface SeriesConfig {
    */
   compareFn?: PairOp;
   /**
-   * What a compare reads as its other side (inB), when it is **wired by hand**
-   * rather than automatic. Absent ⇒ automatic: the same chain on the
-   * comparison symbol. Set ⇒ the output of the config `id`, read on the
-   * primary symbol or on the comparison (`side`) — `iv21` against `hv21`, or
-   * against `close` with a `ratio`. Set on the ROOT of a chain, like
-   * {@link compareFn}; the studies on the metric mirror onto this input, and a
-   * function joins the metric with it.
-   *
-   * Saved with the config, and kept when the comparison goes away: like the
-   * function, it sleeps until there is a comparison again. The host does the
-   * wiring at render time and treats an `id` that no longer exists as
-   * automatic. The terminal machine drops a wiring as soon as the other side
-   * is removed or the line it reads stops being drawn: it joins a pair, or a
-   * wiring with no {@link CompareWith.output} finds it drawing several lines,
-   * or the named line is no longer one of its lines.
-   *
-   * The other side is read as its own PLAIN output, never its compare — so
-   * two metrics wired to each other, or a metric wired to its own study, form
-   * no cycle.
-   *
-   * The other config may be on **another source** (ATM vol against realized
-   * vol on price). The host rebinds its input under `sourcePrefix(source)`
-   * (`~price_close`) before any symbol prefix, and the fold joins that
-   * source's raw columns onto the metric's rows; its spec runs there, on the
-   * metric's rows, like every other part of a compare.
-   */
-  compareWith?: CompareWith;
-  /**
    * The symbol a compare's other side (inB) is **locked** to — `SPY` — in
-   * place of the bar's comparison. Absent ⇒ inB reads the comparison, as
-   * before. Set on the ROOT of a chain, like {@link compareFn}. What it means,
-   * which the HOST builds at render time as it does the rest of a compare: the
-   * automatic other side is the same chain on this symbol, and a wiring with
-   * `side: 'comparison'` reads the wired config on this symbol. A wiring with
-   * `side: 'primary'` reads no other symbol, so the lock changes nothing there.
+   * place of the bar's comparison. Absent ⇒ inB reads the comparison. A lock
+   * belongs to a DATA SOURCE, not a line (the terminal's `sourceLocks`): the
+   * host stamps it at render time onto every line of a locked source, so
+   * nothing here is saved with the config. What it means, which the host
+   * builds as it does the rest of a compare: the other side is the same chain
+   * on this symbol.
    *
    * Unlike the rest of a compare it never SLEEPS: it does not depend on the
    * bar, so it draws with no comparison named. The host fetches the symbol,
    * hands it to the fold as `SourceInput.pinned`, and rebinds the chain onto
    * its columns with `underPrefix(input, pinnedPrefix(symbol))`
-   * (`cmp_@SPY_close`). Saved with the config and
-   * carried by a preset, the one symbol a preset carries.
+   * (`cmp_@SPY_close`).
    */
   compareOn?: string;
 }
 
-/** A compare's hand-wired other side — see {@link SeriesConfig.compareWith}. */
-export interface CompareWith {
-  /** The config whose output is the other side. */
-  id: string;
-  /** Read on the primary symbol, or on the comparison. */
-  side: 'primary' | 'comparison';
-  /**
-   * Which of its lines, when the other config draws several — a Bollinger's
-   * `Upper`, one column of a data node drawing open and close, one output of
-   * a fanned study — by the name {@link configOutputs} gives it. Absent for a
-   * config with one line.
-   */
-  output?: string;
-}
-
 /**
- * What a compare reads as its other side from `other` — the input a spec
- * names it by ({@link CompareWith}): its spec or its raw column for one line;
+ * The input that reads ONE drawn line of `other` — what a spec names it by
+ * when it reads that line (a compare's side): its spec or its raw column for
+ * one line;
  * for one line of several, the column, the fanned spec or the PICKED output
  * that is that line. Only a line the config DRAWS ({@link configColumns}):
  * not a Bollinger's hidden middle, nor a third column of a two-line band.
  *
  * `null` when `output` names none of its drawn lines, or is missing for a
  * config that draws several. A data node back to ONE column still answers to
- * that column's name, so a wiring on `close` survives the node dropping
+ * that column's name, so a reader of `close` survives the node dropping
  * `open`.
  */
-export function compareWithInput(
+export function lineInput(
   other: Pick<SeriesConfig, 'column' | 'derive' | 'fan' | 'style' | 'bandMiddle'>,
   output?: string,
 ): DeriveInput | null {
